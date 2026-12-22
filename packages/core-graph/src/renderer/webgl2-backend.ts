@@ -881,7 +881,8 @@ export class WebGL2RendererBackend implements IRendererBackend {
     const map: UniformMap = {};
     for (let i = 0; i < names.length; i++) {
       const n = names[i]!;
-      map[n] = gl.getUniformLocation(program, n);
+      // Fallback `[0]` obligatorio para arrays de uniformes en WebKit / iOS Metal ANGLE
+      map[n] = gl.getUniformLocation(program, n) ?? gl.getUniformLocation(program, `${n}[0]`);
     }
     return map;
   }

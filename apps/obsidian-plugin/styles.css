@@ -458,6 +458,8 @@
   border: 1px solid rgba(255, 255, 255, 0.13);
   box-shadow: 0 20px 52px rgba(0, 0, 0, 0.8);
   overflow: hidden;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
   transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
 }
 
@@ -521,6 +523,8 @@
   overflow-y: auto;
   overflow-x: hidden;
   padding: 10px 12px;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
 }
 
@@ -707,30 +711,34 @@
 .c3d-slider-wrap {
   display: flex;
   align-items: center;
-  height: 22px;
+  height: 30px;
+  padding: 4px 0;
+  touch-action: none;
+  cursor: pointer;
 }
 
 .c3d-range {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 4px;
+  height: 5px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.20);
   outline: none;
   cursor: pointer;
+  touch-action: none;
   margin: 0;
 }
 
 .c3d-range::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 15px;
-  height: 15px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
   background: #e0f2fe;
   border: 2px solid #38bdf8;
-  box-shadow: 0 0 8px rgba(56, 189, 248, 0.45);
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.50);
 }
 
 .c3d-audit-grid {

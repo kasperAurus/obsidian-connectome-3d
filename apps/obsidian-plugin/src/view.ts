@@ -28,7 +28,7 @@ import type { ConnectomePluginSettings } from './main';
 import { buildIncrementalVaultUpdate, buildVaultGraphDataset } from './vault-graph';
 
 export const VIEW_TYPE_CONNECTOME = 'connectome-3d-graph-view';
-const PLUGIN_VERSION = 'v0.3.0';
+const PLUGIN_VERSION = 'v0.3.1';
 
 type DrawerTabId = 'lentes' | 'motor' | 'esferas' | 'red';
 
@@ -265,11 +265,6 @@ export class ConnectomeGraphView extends ItemView {
     this.registerEvent(this.app.vault.on('delete', (f) => scheduleIncremental(f)));
     this.registerEvent(this.app.vault.on('rename', (f) => scheduleIncremental(f)));
     this.registerEvent(this.app.metadataCache.on('resolved', () => this.scheduleIncrementalVaultSync()));
-
-    const activeFile = this.app.workspace.getActiveFile();
-    if (activeFile && settings.syncActiveNote) {
-      this.focusFileInGraph(activeFile);
-    }
   }
 
   private buildSimConfig(settings: ConnectomePluginSettings): Partial<TopologySimConfig> {
@@ -1062,6 +1057,9 @@ export class ConnectomeGraphView extends ItemView {
     // ── Panel de controles de 4 pestañas (colapsado al iniciar) ──────────────
     const drawer = root.createDiv({ cls: 'c3d-drawer is-collapsed' });
     this.drawerEl = drawer;
+    // Evita que Obsidian Mobile capture gestos horizontales sobre el panel
+    this.registerDomEvent(drawer, 'touchstart', (ev) => ev.stopPropagation(), { passive: true });
+    this.registerDomEvent(drawer, 'touchmove', (ev) => ev.stopPropagation(), { passive: true });
 
     const handle = drawer.createDiv({ cls: 'c3d-sheet-handle' });
     handle.createDiv({ cls: 'c3d-sheet-handle-bar' });
@@ -1105,11 +1103,79 @@ export class ConnectomeGraphView extends ItemView {
       input.max = String(max);
       input.step = String(step);
       input.value = String(value);
+
+      let lastEmitted = value;
+      const stepDecimals = (String(step).split('.')[1] ?? '').length;
+
+      const applyValue = (rawVal: number): void => {
+        const clamped = Math.max(min, Math.min(max, rawVal));
+        const snapped = Number((Math.round((clamped - min) / step) * step + min).toFixed(stepDecimals));
+        const finalVal = Math.max(min, Math.min(max, snapped));
+        input.value = String(finalVal);
+        valEl.textContent = fmt(finalVal);
+        if (Math.abs(finalVal - lastEmitted) > 1e-6) {
+          lastEmitted = finalVal;
+          onChange(finalVal);
+        }
+      };
+
+      const scrubFromClientX = (clientX: number): void => {
+        const rect = input.getBoundingClientRect();
+        if (rect.width <= 1) return;
+        const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+        applyValue(min + ratio * (max - min));
+      };
+
       this.registerDomEvent(input, 'input', () => {
-        const v = parseFloat(input.value);
-        valEl.textContent = fmt(v);
-        onChange(v);
+        applyValue(parseFloat(input.value));
       });
+
+      // Control táctil directo para iOS WKWebView: bloquea el arrastre del panel y permite deslizar el slider suavemente
+      let touchDragging = false;
+      this.registerDomEvent(
+        wrap,
+        'touchstart',
+        (ev: TouchEvent) => {
+          const t = ev.touches[0];
+          if (!t) return;
+          touchDragging = true;
+          ev.stopPropagation();
+          ev.preventDefault();
+          scrubFromClientX(t.clientX);
+        },
+        { passive: false },
+      );
+      this.registerDomEvent(
+        wrap,
+        'touchmove',
+        (ev: TouchEvent) => {
+          if (!touchDragging) return;
+          const t = ev.touches[0];
+          if (!t) return;
+          ev.stopPropagation();
+          ev.preventDefault();
+          scrubFromClientX(t.clientX);
+        },
+        { passive: false },
+      );
+      this.registerDomEvent(
+        wrap,
+        'touchend',
+        (ev: TouchEvent) => {
+          if (!touchDragging) return;
+          touchDragging = false;
+          ev.stopPropagation();
+        },
+        { passive: true },
+      );
+      this.registerDomEvent(
+        wrap,
+        'touchcancel',
+        () => {
+          touchDragging = false;
+        },
+        { passive: true },
+      );
     };
 
     const addToggle = (

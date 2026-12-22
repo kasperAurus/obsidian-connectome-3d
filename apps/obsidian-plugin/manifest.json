@@ -1,7 +1,7 @@
 {
   "id": "connectome-3d-graph",
   "name": "Connectome 3D Graph (Experimental)",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "minAppVersion": "1.7.0",
   "description": "[Experimento generado por Antigravity AI] Visualización 3D experimental tipo conectoma para Obsidian (iOS/escritorio). Puede contener errores o fallas de seguridad; úsese bajo su propio riesgo.",
   "author": "Antigravity AI",

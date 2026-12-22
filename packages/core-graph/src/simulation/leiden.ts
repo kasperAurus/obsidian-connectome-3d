@@ -37,21 +37,29 @@ export function runLeidenSingleLevel(
   adjWeights: Float32Array,
   gamma: number,
   rng: () => number,
+  overrideNodeDegrees?: Float32Array,
+  overrideTwoM?: number,
 ): LeidenLevelResult {
   const comm = new Int32Array(nodeCount);
   const deg = new Float32Array(nodeCount);
   let twoM = 0;
 
-  for (let i = 0; i < nodeCount; i++) {
-    comm[i] = i;
-    let d = 0;
-    const start = adjOffsets[i]!;
-    const end = adjOffsets[i + 1]!;
-    for (let k = start; k < end; k++) {
-      d += adjWeights[k]!;
+  if (overrideNodeDegrees && overrideTwoM && overrideTwoM > 0) {
+    deg.set(overrideNodeDegrees);
+    twoM = overrideTwoM;
+    for (let i = 0; i < nodeCount; i++) comm[i] = i;
+  } else {
+    for (let i = 0; i < nodeCount; i++) {
+      comm[i] = i;
+      let d = 0;
+      const start = adjOffsets[i]!;
+      const end = adjOffsets[i + 1]!;
+      for (let k = start; k < end; k++) {
+        d += adjWeights[k]!;
+      }
+      deg[i] = d;
+      twoM += d;
     }
-    deg[i] = d;
-    twoM += d;
   }
 
   if (twoM <= 0 || nodeCount === 0) {
@@ -242,13 +250,18 @@ export function runHierarchicalLeiden(
   );
   const k0 = l0.count;
 
-  // Fase 3: Agregación jerárquica -> super-grafo de k0 super-nodos
+  // Fase 3: Agregación jerárquica exacta (preservando masa/grado real de cada super-nodo y twoM original)
   const edgeMap = new Map<number, number>();
+  const superTotDeg = new Float32Array(k0);
+  let origTwoM = 0;
   for (let u = 0; u < realCount; u++) {
     const cu = l0.communities[u]!;
     const start = realAdjOffsets[u]!;
     const end = realAdjOffsets[u + 1]!;
     for (let k = start; k < end; k++) {
+      const w = realAdjWeights[k]!;
+      superTotDeg[cu] = superTotDeg[cu]! + w;
+      origTwoM += w;
       const v = realAdjNeighbors[k]!;
       if (v <= u) continue;
       const cv = l0.communities[v]!;
@@ -256,7 +269,7 @@ export function runHierarchicalLeiden(
       const a = cu < cv ? cu : cv;
       const b = cu < cv ? cv : cu;
       const key = a * k0 + b;
-      edgeMap.set(key, (edgeMap.get(key) ?? 0) + realAdjWeights[k]!);
+      edgeMap.set(key, (edgeMap.get(key) ?? 0) + w);
     }
   }
 
@@ -289,23 +302,36 @@ export function runHierarchicalLeiden(
     sW[pb] = w;
   });
 
-  // Nivel Macro L1 sobre el super-grafo
-  const l1Agg = runLeidenSingleLevel(k0, sOff, sNei, sW, gamma1, rng);
+  // Nivel Macro L1 exacto sobre el super-grafo (conservando superTotDeg y origTwoM)
+  const l1Agg = runLeidenSingleLevel(
+    k0,
+    sOff,
+    sNei,
+    sW,
+    gamma1,
+    rng,
+    superTotDeg,
+    origTwoM,
+  );
+  const useL0Fallback = l1Agg.count < 2 && k0 >= 2;
+  const rawCount = useL0Fallback ? k0 : l1Agg.count;
   const rawL1 = new Uint32Array(realCount);
-  const counts = new Uint32Array(l1Agg.count);
+  const counts = new Uint32Array(rawCount);
 
   for (let i = 0; i < realCount; i++) {
-    const c = l1Agg.communities[l0.communities[i]!]!;
+    const c = useL0Fallback
+      ? l0.communities[i]!
+      : l1Agg.communities[l0.communities[i]!]!;
     rawL1[i] = c;
     counts[c] = counts[c]! + 1;
   }
 
   // Compactar micro-comunidades al máximo soportado por los uniformes GPU (slot 15 reservado para [[?]])
-  const order = Array.from({ length: l1Agg.count }, (_, idx) => idx).sort(
+  const order = Array.from({ length: rawCount }, (_, idx) => idx).sort(
     (a, b) => counts[b]! - counts[a]!,
   );
   const maxMacro = Math.max(1, Math.min(maxMacroClusters, order.length));
-  const remap = new Int32Array(l1Agg.count);
+  const remap = new Int32Array(rawCount);
   remap.fill(-1);
   for (let k = 0; k < maxMacro; k++) {
     remap[order[k]!] = k;
