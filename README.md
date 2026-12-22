@@ -6,8 +6,9 @@
 Plugin experimental 3D de visualización de grafos tipo conectoma neuronal para **Obsidian** (iOS `WKWebView` y escritorio), separado en un motor gráfico agnóstico (`packages/core-graph`), un sandbox web (`apps/sandbox`) y un adaptador para Obsidian (`apps/obsidian-plugin`).
 
 ## Autoría y Alcance
+
 - **Autoría técnica:** Antigravity AI (experimento técnico).
-- **Datos:** Este repositorio contiene únicamente código fuente y corpus sintéticos de demostración; no incluye notas privadas ni datos de usuario.
+- **Datos:** Este repositorio contiene únicamente código fuente y corpus sintéticos de demostración.
 
 ## Comandos locales
 
