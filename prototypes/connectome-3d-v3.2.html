@@ -1,0 +1,2874 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>Connectome 3D v3.2 — Esferas Modulares e Interfaz Móvil</title>
+<style>
+  :root {
+    --bg: #000000;
+    --panel: rgba(10, 12, 18, 0.86);
+    --panel-solid: #0b0e16;
+    --border: rgba(255, 255, 255, 0.11);
+    --border-strong: rgba(255, 255, 255, 0.22);
+    --text: #eef2ff;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --accent-soft: rgba(56, 189, 248, 0.18);
+    --ok: #34d399;
+    --warn: #f59e0b;
+    --radius: 14px;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --fs-xs: clamp(10.5px, 1.8vw, 11.5px);
+    --fs-sm: clamp(11.5px, 2vw, 12.5px);
+    --fs-md: clamp(12.5px, 2.2vw, 14px);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100dvh; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+    font-size: var(--fs-sm);
+    touch-action: none; user-select: none; -webkit-user-select: none;
+  }
+  #stage {
+    position: relative; width: 100%; height: 100dvh; overflow: hidden; background: #000;
+  }
+  canvas#gl, canvas#labels {
+    position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+  }
+  canvas#labels { pointer-events: none; }
+
+  /* HUD Superior de una sola línea */
+  .topbar {
+    position: absolute;
+    top: calc(10px + var(--safe-top));
+    left: calc(10px + var(--safe-left));
+    right: calc(10px + var(--safe-right));
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    pointer-events: none; z-index: 20;
+  }
+  .hud-group {
+    display: flex; align-items: center; gap: 6px; pointer-events: auto;
+    min-width: 0;
+  }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 34px; padding: 0 11px; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--border);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    color: var(--text); font-size: var(--fs-xs); font-weight: 500;
+    white-space: nowrap;
+  }
+  .btn {
+    cursor: pointer; transition: background 0.15s, border-color 0.15s, transform 0.1s;
+    outline: none; font-family: inherit;
+  }
+  .btn:hover { border-color: var(--border-strong); background: rgba(24, 30, 44, 0.92); }
+  .btn:active { transform: scale(0.97); }
+  .btn.active { border-color: var(--accent); background: var(--accent-soft); color: #e0f2fe; }
+  .dot-live {
+    width: 7px; height: 7px; border-radius: 50%; background: var(--ok);
+    box-shadow: 0 0 8px var(--ok); flex-shrink: 0;
+  }
+  .dot-live.running { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+  .metrics-text { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .metrics-text b { color: var(--text); font-weight: 600; }
+
+  @media (max-width: 640px) {
+    .hide-xs { display: none !important; }
+    .pill { height: 32px; padding: 0 9px; }
+  }
+
+  /* Panel de ajustes: Side panel escritorio / Bottom sheet móvil */
+  .drawer {
+    position: absolute;
+    top: calc(54px + var(--safe-top));
+    right: calc(10px + var(--safe-right));
+    bottom: calc(12px + var(--safe-bottom));
+    width: 310px;
+    max-height: calc(100dvh - 70px - var(--safe-top) - var(--safe-bottom));
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius);
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    display: flex; flex-direction: column; overflow: hidden;
+    z-index: 30;
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
+  }
+  .drawer.collapsed {
+    opacity: 0; pointer-events: none; transform: translateX(18px) scale(0.98);
+  }
+  @media (max-width: 720px) {
+    .drawer {
+      top: auto;
+      left: calc(8px + var(--safe-left));
+      right: calc(8px + var(--safe-right));
+      bottom: calc(8px + var(--safe-bottom));
+      width: auto;
+      height: 48dvh;
+      max-height: 48dvh;
+      border-radius: 18px;
+    }
+    .drawer.collapsed {
+      transform: translateY(24px);
+    }
+  }
+  .drawer-tabs {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+    padding: 8px 8px 6px; border-bottom: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.02); flex-shrink: 0;
+  }
+  .tab-btn {
+    height: 30px; border-radius: 8px; border: 1px solid transparent;
+    background: transparent; color: var(--muted); font-size: var(--fs-xs);
+    font-weight: 600; cursor: pointer; font-family: inherit;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+  }
+  .tab-btn.active {
+    background: var(--accent-soft); color: #e0f2fe; border-color: rgba(56, 189, 248, 0.4);
+  }
+  .drawer-body {
+    flex: 1; overflow-y: auto; padding: 12px; touch-action: pan-y;
+    scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.18) transparent;
+  }
+  .tab-pane { display: none; flex-direction: column; gap: 11px; }
+  .tab-pane.active { display: flex; }
+
+  .sec-title {
+    font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--muted); font-weight: 700; margin-top: 2px;
+  }
+  .ctrl { display: flex; flex-direction: column; gap: 5px; }
+  .ctrl-head {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: var(--fs-xs); color: #cbd5e1;
+  }
+  .ctrl-val { color: var(--accent); font-variant-numeric: tabular-nums; font-weight: 600; }
+
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none; width: 100%; height: 5px;
+    border-radius: 999px; background: rgba(255, 255, 255, 0.14); outline: none;
+    cursor: pointer; margin: 3px 0;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: 15px; height: 15px;
+    border-radius: 50%; background: #e0f2fe; border: 2px solid var(--accent);
+    box-shadow: 0 0 8px rgba(56, 189, 248, 0.55); cursor: pointer;
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 15px; height: 15px; border-radius: 50%; background: #e0f2fe;
+    border: 2px solid var(--accent); cursor: pointer;
+  }
+
+  .seg-row { display: grid; gap: 5px; }
+  .seg-2 { grid-template-columns: repeat(2, 1fr); }
+  .seg-3 { grid-template-columns: repeat(3, 1fr); }
+  .seg-5 { grid-template-columns: repeat(5, 1fr); }
+  .seg-btn {
+    height: 30px; padding: 0 4px; border-radius: 8px;
+    border: 1px solid var(--border); background: rgba(255,255,255,0.03);
+    color: #cbd5e1; font-size: var(--fs-xs); font-weight: 500;
+    cursor: pointer; font-family: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .seg-btn.active {
+    background: var(--accent-soft); border-color: var(--accent); color: #fff; font-weight: 600;
+  }
+
+  .toggle-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 8px; border-radius: 9px; background: rgba(255,255,255,0.03);
+    border: 1px solid var(--border); font-size: var(--fs-xs); cursor: pointer;
+  }
+  .switch {
+    width: 34px; height: 18px; border-radius: 999px; background: rgba(255,255,255,0.16);
+    position: relative; transition: background 0.16s; flex-shrink: 0;
+  }
+  .switch::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
+    border-radius: 50%; background: #fff; transition: transform 0.16s;
+  }
+  .toggle-row.on .switch { background: var(--accent); }
+  .toggle-row.on .switch::after { transform: translateX(16px); }
+
+  .matcap-box {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px; border-radius: 10px; background: rgba(255,255,255,0.03);
+    border: 1px solid var(--border);
+  }
+  #matcapPreview {
+    width: 64px; height: 64px; border-radius: 8px; border: 1px solid var(--border-strong);
+    background: #000; flex-shrink: 0;
+  }
+  .matcap-meta { font-size: 11px; color: var(--muted); line-height: 1.35; }
+  .matcap-meta b { color: var(--text); display: block; margin-bottom: 2px; }
+
+  .cluster-list { display: flex; flex-direction: column; gap: 5px; }
+  .cluster-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 8px; border-radius: 9px; border: 1px solid var(--border);
+    background: rgba(255,255,255,0.03); cursor: pointer; font-size: var(--fs-xs);
+  }
+  .cluster-item.off { opacity: 0.42; }
+  .cluster-left { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .swatch { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+  .cluster-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cluster-cnt { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 10.5px; }
+
+  /* Tarjeta flotante de neurona */
+  .node-card {
+    position: absolute;
+    left: calc(12px + var(--safe-left));
+    bottom: calc(12px + var(--safe-bottom));
+    width: min(320px, calc(100vw - 24px));
+    background: var(--panel); border: 1px solid var(--border-strong);
+    border-radius: var(--radius); padding: 11px 12px;
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    z-index: 25; display: none; flex-direction: column; gap: 8px;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.6);
+  }
+  .node-card.visible { display: flex; }
+  @media (max-width: 720px) {
+    .node-card.shift-up {
+      bottom: calc(50dvh + 10px + var(--safe-bottom));
+    }
+  }
+  .card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .card-title { font-size: var(--fs-md); font-weight: 650; line-height: 1.25; }
+  .card-badge {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 10.5px; color: var(--muted); margin-top: 2px;
+  }
+  .close-x {
+    background: transparent; border: none; color: var(--muted); cursor: pointer;
+    font-size: 16px; line-height: 1; padding: 2px 4px;
+  }
+  .card-stats {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+    padding: 6px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+    font-size: 10.5px; color: var(--muted);
+  }
+  .card-stats b { display: block; color: var(--text); font-size: 12px; margin-top: 1px; }
+  .card-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .act-btn {
+    height: 30px; border-radius: 8px; border: 1px solid var(--border);
+    background: rgba(255,255,255,0.05); color: var(--text); font-size: 11px;
+    font-weight: 600; cursor: pointer; font-family: inherit;
+  }
+  .act-btn.primary { background: var(--accent-soft); border-color: var(--accent); color: #e0f2fe; }
+
+  /* Menú contextual (long-press / clic derecho) */
+  .ctx-menu {
+    position: absolute; z-index: 40; min-width: 175px;
+    background: var(--panel-solid); border: 1px solid var(--border-strong);
+    border-radius: 11px; padding: 5px; display: none; flex-direction: column; gap: 3px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.72);
+  }
+  .ctx-menu.visible { display: flex; }
+  .ctx-item {
+    border: none; background: transparent; color: var(--text); text-align: left;
+    padding: 8px 10px; border-radius: 7px; font-size: 12px; cursor: pointer; font-family: inherit;
+  }
+  .ctx-item:hover { background: var(--accent-soft); }
+
+  /* Toast discreto */
+  .toast {
+    position: absolute; top: calc(54px + var(--safe-top)); left: 50%;
+    transform: translateX(-50%) translateY(-8px);
+    padding: 7px 13px; border-radius: 999px;
+    background: rgba(15, 23, 42, 0.92); border: 1px solid rgba(56, 189, 248, 0.45);
+    color: #e0f2fe; font-size: var(--fs-xs); font-weight: 500;
+    opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s; z-index: 50;
+    white-space: nowrap;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  .hint-bar {
+    position: absolute; right: calc(12px + var(--safe-right)); bottom: calc(10px + var(--safe-bottom));
+    font-size: 10.5px; color: rgba(148, 163, 184, 0.65); pointer-events: none; z-index: 10;
+  }
+  @media (max-width: 720px) { .hint-bar { display: none; } }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="gl"></canvas>
+  <canvas id="labels"></canvas>
+
+  <!-- HUD superior de una línea -->
+  <div class="topbar">
+    <div class="hud-group">
+      <div class="pill" title="Estado del motor WebGL2">
+        <span id="simDot" class="dot-live"></span>
+        <span id="simLabel">Reposo · 0% CPU</span>
+        <span class="metrics-text hide-xs">· <b id="fpsVal">60</b> fps · <b id="nodeCountBadge">6K</b></span>
+      </div>
+      <button id="btnResetCam" class="pill btn" title="Volver a vista global">↺ Vista global</button>
+    </div>
+    <div class="hud-group">
+      <button id="btnQuickSphere" class="pill btn" title="Cambiar estilo de esfera">● Vidrio</button>
+      <button id="btnToggleDrawer" class="pill btn" title="Abrir panel de controles">⚙ Controles</button>
+    </div>
+  </div>
+
+  <!-- Panel lateral / Bottom sheet (colapsado al iniciar) -->
+  <aside id="drawer" class="drawer collapsed" aria-label="Panel de controles">
+    <div class="drawer-tabs">
+      <button class="tab-btn active" data-tab="spheres">Esferas</button>
+      <button class="tab-btn" data-tab="network">Red</button>
+      <button class="tab-btn" data-tab="fields">Campos</button>
+      <button class="tab-btn" data-tab="engine">Motor</button>
+    </div>
+    <div class="drawer-body">
+      <!-- Pestaña Esferas -->
+      <section class="tab-pane active" id="pane-spheres">
+        <div class="sec-title">Tipo de esfera (GPU)</div>
+        <div class="seg-row seg-5" id="sphereStyleGroup">
+          <button class="seg-btn active" data-style="0">Vidrio</button>
+          <button class="seg-btn" data-style="1">Luz</button>
+          <button class="seg-btn" data-style="2">Blanco</button>
+          <button class="seg-btn" data-style="3">Anillo</button>
+          <button class="seg-btn" data-style="4">Mate</button>
+        </div>
+
+        <div class="ctrl">
+          <div class="ctrl-head"><span>Tamaño global</span><span class="ctrl-val" id="valGlobalSize">1.00×</span></div>
+          <input type="range" id="rngGlobalSize" min="0.35" max="2.20" step="0.05" value="1.00" />
+        </div>
+        <div class="ctrl">
+          <div class="ctrl-head"><span>Escala de hubs</span><span class="ctrl-val" id="valHubScale">1.00×</span></div>
+          <input type="range" id="rngHubScale" min="0.50" max="1.80" step="0.05" value="1.00" />
+        </div>
+
+        <div class="sec-title">Atlas MatCap 2×2 compartido</div>
+        <div class="matcap-box">
+          <canvas id="matcapPreview" width="64" height="64"></canvas>
+          <div class="matcap-meta">
+            <b>Textura 256×256 única</b>
+            Hub oscuro · Estándar · Puente · Anillo [[?]]<br/>
+            1 lectura compartida para 12K nodos.
+          </div>
+        </div>
+      </section>
+
+      <!-- Pestaña Red -->
+      <section class="tab-pane" id="pane-network">
+        <div class="sec-title">Calibración lumínica</div>
+        <div class="ctrl">
+          <div class="ctrl-head"><span>Brillo en reposo</span><span class="ctrl-val" id="valIdleBright">0.33</span></div>
+          <input type="range" id="rngIdleBright" min="0.12" max="1.00" step="0.01" value="0.33" />
+        </div>
+        <div class="ctrl">
+          <div class="ctrl-head"><span>Intensidad de color</span><span class="ctrl-val" id="valColorInt">1.35×</span></div>
+          <input type="range" id="rngColorInt" min="0.60" max="2.20" step="0.05" value="1.35" />
+        </div>
+        <div class="ctrl">
+          <div class="ctrl-head"><span>Opacidad de red</span><span class="ctrl-val" id="valOpacity">0.86</span></div>
+          <input type="range" id="rngOpacity" min="0.20" max="1.00" step="0.02" value="0.86" />
+        </div>
+        <div class="ctrl">
+          <div class="ctrl-head"><span>Curvatura Bézier</span><span class="ctrl-val" id="valCurvature">0.62</span></div>
+          <input type="range" id="rngCurvature" min="0.00" max="1.20" step="0.02" value="0.62" />
+        </div>
+
+        <div class="sec-title">Mezcla y enfoque</div>
+        <div class="seg-row seg-2" id="blendGroup">
+          <button class="seg-btn active" data-blend="chroma">Cromática</button>
+          <button class="seg-btn" data-blend="additive">Aditiva</button>
+        </div>
+        <div class="seg-row seg-3" id="focusModeGroup">
+          <button class="seg-btn active" data-focus="global">Global</button>
+          <button class="seg-btn" data-focus="neighborhood">Vecindario</button>
+          <button class="seg-btn" data-focus="sphere">Esfera</button>
+        </div>
+        <div class="ctrl">
+          <div class="ctrl-head"><span>Saltos al aislar</span><span class="ctrl-val" id="valHops">1 salto</span></div>
+          <input type="range" id="rngHops" min="1" max="2" step="1" value="1" />
+        </div>
+        <div class="ctrl">
+          <div class="ctrl-head"><span>Radio esfera enfoque</span><span class="ctrl-val" id="valSphereRad">72 u</span></div>
+          <input type="range" id="rngSphereRad" min="25" max="160" step="1" value="72" />
+        </div>
+        <div class="toggle-row on" id="tglPulses"><span>Impulsos sinápticos</span><span class="switch"></span></div>
+        <div class="toggle-row on" id="tglLabels"><span>Etiquetas 2D (máx. 28)</span><span class="switch"></span></div>
+      </section>
+
+      <!-- Pestaña Campos -->
+      <section class="tab-pane" id="pane-fields">
+        <div class="seg-row seg-2">
+          <button class="seg-btn" id="btnAllFields">Activar todos</button>
+          <button class="seg-btn" id="btnOnlyHubsField">Solo Conceptos [[?]]</button>
+        </div>
+        <div class="cluster-list" id="clusterList"></div>
+      </section>
+
+      <!-- Pestaña Motor -->
+      <section class="tab-pane" id="pane-engine">
+        <div class="sec-title">Corpus mixto realista</div>
+        <div class="seg-row seg-3" id="scaleGroup">
+          <button class="seg-btn" data-count="3000">3K</button>
+          <button class="seg-btn active" data-count="6000">6K</button>
+          <button class="seg-btn" data-count="12000">12K</button>
+        </div>
+        <div class="seg-row seg-3">
+          <button class="seg-btn" id="btnRegen">Regenerar</button>
+          <button class="seg-btn" id="btnResim">Re-simular</button>
+          <button class="seg-btn" id="btnRelax">Relajar +</button>
+        </div>
+
+        <div class="sec-title">Rendimiento GPU (iOS-first)</div>
+        <div class="ctrl">
+          <div class="ctrl-head"><span>Presupuesto de fibras</span><span class="ctrl-val" id="valEdgeBudget">72%</span></div>
+          <input type="range" id="rngEdgeBudget" min="0.15" max="1.00" step="0.01" value="0.72" />
+        </div>
+        <div class="ctrl">
+          <div class="ctrl-head"><span>Umbral de fuerza w_ij</span><span class="ctrl-val" id="valMinWeight">0.14</span></div>
+          <input type="range" id="rngMinWeight" min="0.00" max="0.80" step="0.02" value="0.14" />
+        </div>
+        <div class="ctrl">
+          <div class="ctrl-head"><span>Escala DPR base</span><span class="ctrl-val" id="valDpr">1.25×</span></div>
+          <input type="range" id="rngDpr" min="0.75" max="2.00" step="0.05" value="1.25" />
+        </div>
+        <div class="toggle-row" id="tglLodDebug"><span>Colorear LOD (debug)</span><span class="switch"></span></div>
+      </section>
+    </div>
+  </aside>
+
+  <!-- Tarjeta flotante de neurona -->
+  <div id="nodeCard" class="node-card">
+    <div class="card-top">
+      <div>
+        <div id="cardTitle" class="card-title">Nota</div>
+        <div class="card-badge"><span id="cardDot" class="swatch"></span><span id="cardZone">Zona</span></div>
+      </div>
+      <button id="btnCloseCard" class="close-x" aria-label="Cerrar">×</button>
+    </div>
+    <div class="card-stats">
+      <div>Conexiones<b id="cardDeg">0</b></div>
+      <div>Densidad<b id="cardInfo">0%</b></div>
+      <div>Rol<b id="cardRole">Atómica</b></div>
+    </div>
+    <div class="card-actions">
+      <button id="btnEnterNode" class="act-btn primary">Entrar aquí</button>
+      <button id="btnPinNode" class="act-btn">Anclar</button>
+      <button id="btnOpenNote" class="act-btn">Abrir nota</button>
+    </div>
+  </div>
+
+  <!-- Menú contextual -->
+  <div id="ctxMenu" class="ctx-menu">
+    <button class="ctx-item" id="ctxEnter">Entrar en esta neurona</button>
+    <button class="ctx-item" id="ctxPin">Anclar / Desanclar</button>
+    <button class="ctx-item" id="ctxSphere">Centrar Esfera de Enfoque</button>
+    <button class="ctx-item" id="ctxOpen">Abrir nota (onOpenNote)</button>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <div class="hint-bar">Arrastrar: orbitar · Rueda/Pinch: Dolly-Through · WASD/QE: volar · Tap: aislar · Doble tap: abrir</div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ============================================================================
+   * 1. CONTRATOS Y BUFFERS SoA ESPEJO DE @core-graph
+   * ========================================================================== */
+  const NodeFlag = {
+    NONE: 0,
+    PINNED: 1 << 0,
+    HUB: 1 << 1,
+    BRIDGE: 1 << 2,
+    FUTURE: 1 << 3,
+    PERIPHERAL: 1 << 4,
+  };
+
+  const EdgeKindFlag = {
+    EXPLICIT: 1 << 0,
+    BIDIRECTIONAL: 1 << 1,
+    TAG_SHARED: 1 << 2,
+    FUTURE_LINK: 1 << 3,
+  };
+
+  function allocateSimulationBuffers(nodeCount, edgeCount, clusterCount) {
+    return {
+      nodeCount, edgeCount, clusterCount,
+      nodePositions: new Float32Array(nodeCount * 3),
+      nodeVelocities: new Float32Array(nodeCount * 3),
+      nodeClusterIds: new Uint32Array(nodeCount),
+      nodeWeights: new Float32Array(nodeCount),
+      nodeRadii: new Float32Array(nodeCount),
+      nodeFlags: new Uint8Array(nodeCount),
+      nodeInfoDensity: new Float32Array(nodeCount),
+      nodeFocusState: new Float32Array(nodeCount), // 0=dim, 1=normal, 2=neighbor, 3=selected
+
+      edgeSources: new Uint32Array(edgeCount),
+      edgeTargets: new Uint32Array(edgeCount),
+      edgeWeights: new Float32Array(edgeCount),
+      edgeKindFlags: new Uint8Array(edgeCount),
+
+      clusterCentroids: new Float32Array(clusterCount * 3),
+      clusterColorsRgb: new Float32Array(clusterCount * 3),
+      clusterRadii: new Float32Array(clusterCount),
+    };
+  }
+
+  function hexToRgb(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+  }
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /* ============================================================================
+   * 2. CORPUS MIXTO REALISTA (12 ZONAS ASIMÉTRICAS + ENJAMBRE EXTERIOR [[?]])
+   * ========================================================================== */
+  const ZONES_SPEC = [
+    { id: 'z0',  label: '00 Índices & MOCs',      color: '#38BDF8', share: 0.055, tags: ['#moc', '#sistema'] },
+    { id: 'z1',  label: '01 Neurociencia',        color: '#A855F7', share: 0.115, tags: ['#conectoma', '#sinapsis'] },
+    { id: 'z2',  label: '02 Psicología Org.',     color: '#F43F5E', share: 0.110, tags: ['#equipos', '#motivacion'] },
+    { id: 'z3',  label: '03 Arquitectura SW',     color: '#2DD4BF', share: 0.130, tags: ['#webgl', '#monorepo'] },
+    { id: 'z4',  label: '04 IA & Agentes',        color: '#60A5FA', share: 0.120, tags: ['#llm', '#rag'] },
+    { id: 'z5',  label: '05 Filosofía Mental',    color: '#C084FC', share: 0.075, tags: ['#epistemologia', '#mente'] },
+    { id: 'z6',  label: '06 Sistemas Complejos',  color: '#34D399', share: 0.085, tags: ['#grafos', '#emergencia'] },
+    { id: 'z7',  label: '07 Finanzas & Quant',    color: '#FACC15', share: 0.070, tags: ['#riesgo', '#backtest'] },
+    { id: 'z8',  label: '08 Diseño Espacial',     color: '#FB923C', share: 0.065, tags: ['#shaders', '#ui'] },
+    { id: 'z9',  label: '09 Biología & Salud',    color: '#4ADE80', share: 0.055, tags: ['#fisiologia', '#habitos'] },
+    { id: 'z10', label: '10 Literatura & Arte',   color: '#E879F9', share: 0.045, tags: ['#estetica', '#narrativa'] },
+    { id: 'z11', label: '11 Archivo Diario',      color: '#94A3B8', share: 0.035, tags: ['#bitacora', '#inbox'] },
+    { id: 'z12', label: '12 Conceptos Futuros [[?]]', color: '#7DD3FC', share: 0.040, tags: ['#futuro'], future: true },
+  ];
+
+  const TITLE_PREFIX = [
+    'MOC', 'Síntesis', 'Modelo', 'Hipótesis', 'Principio', 'Mapa', 'Nota', 'Análisis',
+    'Patrón', 'Protocolo', 'Mecanismo', 'Teorema', 'Bitácora', 'Concepto', 'Estructura'
+  ];
+  const TITLE_TOPICS = [
+    ['Conectividad', 'Arquitectura', 'Jerarquía', 'Índice Maestro', 'Taxonomía'],
+    ['Plasticidad', 'Conectoma', 'Tractografía', 'Sinapsis', 'Córtex'],
+    ['Dinámica Grupal', 'Liderazgo', 'Cognición', 'Sesgo', 'Cultura'],
+    ['Pipeline GPU', 'WebGL2', 'Monorepo', 'Buffer SoA', 'Worker'],
+    ['Razonamiento', 'Embeddings', 'Agente', 'Memoria', 'Contexto'],
+    ['Fenomenología', 'Emergencia', 'Intencionalidad', 'Ontología', 'Dualismo'],
+    ['Modularidad', 'Ley de Potencias', 'Barnes-Hut', 'Atractor', 'Red Libre'],
+    ['Volatilidad', 'Liquidez', 'Simulación', 'Drawdown', 'Cartera'],
+    ['Fresnel', 'MatCap', 'Tipografía', 'Micro-interacción', 'Profundidad'],
+    ['Hipertrofia', 'Ritmo Circadiano', 'Metabolismo', 'Recuperación', 'Vo2Max'],
+    ['Poética', 'Símbolo', 'Composición', 'Arquetipo', 'Contrapunto'],
+    ['Revisión Semanal', 'Captura Rápida', 'Idea Suelta', 'Pendiente', 'Reflexión'],
+    ['[[?]] Puente Semántico', '[[?]] Motor WebGPU', '[[?]] Atlas SDF', '[[?]] FTS5 Local', '[[?]] Leiden 3D']
+  ];
+
+  // Matriz de afinidad asimétrica entre zonas reales (0..11)
+  const ZONE_AFFINITY_PAIRS = [
+    [0, 1, 0.72], [0, 3, 0.85], [0, 4, 0.80], [0, 6, 0.76], [0, 2, 0.62],
+    [1, 5, 0.86], [1, 6, 0.78], [1, 2, 0.64], [1, 9, 0.68],
+    [3, 4, 0.90], [3, 8, 0.82], [3, 6, 0.74], [3, 7, 0.58],
+    [4, 5, 0.60], [4, 6, 0.72], [4, 7, 0.54],
+    [2, 5, 0.62], [2, 9, 0.50], [2, 11, 0.45],
+    [5, 10, 0.76], [8, 10, 0.70], [6, 7, 0.66], [9, 11, 0.42]
+  ];
+
+  function generateMixedCorpus(totalNodes, seed) {
+    const rnd = mulberry32(seed);
+    const clusterCount = ZONES_SPEC.length;
+    const clusters = [];
+
+    // Posicionamiento orgánico inicial de centroides sin hemisferios forzados
+    const baseCenters = [
+      [0, 6, 4],        // 00 MOCs (eje central)
+      [-48, 22, -18],   // 01 Neuro
+      [-64, -18, 24],   // 02 Psico
+      [46, 16, 12],     // 03 Arq SW
+      [26, 44, -14],    // 04 IA
+      [-26, 48, -32],   // 05 Filosofía
+      [14, -22, -34],   // 06 Sistemas
+      [62, -26, -18],   // 07 Finanzas
+      [54, 10, 52],     // 08 Diseño
+      [-58, -32, -28],  // 09 Biología
+      [-6, 36, 54],     // 10 Arte
+      [-18, -56, 26],   // 11 Diario
+      [118, 52, -46],   // 12 Conceptos Futuros [[?]] (enjambre exterior separado)
+    ];
+
+    for (let k = 0; k < clusterCount; k++) {
+      const spec = ZONES_SPEC[k];
+      const bc = baseCenters[k];
+      const jitter = spec.future ? 4 : 10;
+      clusters.push({
+        index: k,
+        id: spec.id,
+        label: spec.label,
+        colorHex: spec.color,
+        colorRgb: hexToRgb(spec.color),
+        centroid: [
+          bc[0] + (rnd() - 0.5) * jitter,
+          bc[1] + (rnd() - 0.5) * jitter,
+          bc[2] + (rnd() - 0.5) * jitter,
+        ],
+        radius: spec.future ? 22 : 24,
+        memberCount: 0,
+        enabled: true,
+        isFuture: !!spec.future,
+      });
+    }
+
+    // Asignar nodos a zonas según cuotas realistas
+    const nodes = new Array(totalNodes);
+    const zoneBuckets = Array.from({ length: clusterCount }, () => []);
+    const cumShares = [];
+    let acc = 0;
+    for (let k = 0; k < clusterCount; k++) { acc += ZONES_SPEC[k].share; cumShares.push(acc); }
+
+    for (let i = 0; i < totalNodes; i++) {
+      const r = rnd() * acc;
+      let c = 0;
+      while (c < clusterCount - 1 && r > cumShares[c]) c++;
+      clusters[c].memberCount++;
+      zoneBuckets[c].push(i);
+
+      const isFuture = clusters[c].isFuture;
+      const topics = TITLE_TOPICS[c];
+      const topic = topics[(rnd() * topics.length) | 0];
+      const label = isFuture
+        ? `${topic} #${(i % 97) + 1}`
+        : `${TITLE_PREFIX[(rnd() * TITLE_PREFIX.length) | 0]}: ${topic} ${((i * 13) % 89) + 1}`;
+
+      // Densidad informacional sesgada (pocas notas muy densas, muchas atómicas)
+      const u = rnd();
+      const infoDensity = isFuture ? 0.08 : Math.min(1, Math.pow(u, 2.8) * 1.15);
+
+      nodes[i] = {
+        index: i,
+        id: `n-${i}`,
+        label,
+        clusterId: c,
+        degree: 0,
+        weightedDegree: 0,
+        infoDensity,
+        isFuture,
+        isHub: false,
+        isBridge: false,
+        isPeripheral: false,
+        tags: ZONES_SPEC[c].tags,
+      };
+    }
+
+    // Construir lista de afinidades por zona
+    const zoneAff = Array.from({ length: clusterCount }, () => []);
+    for (const [a, b, w] of ZONE_AFFINITY_PAIRS) {
+      zoneAff[a].push([b, w]);
+      zoneAff[b].push([a, w]);
+    }
+
+    // Seleccionar hubs / MOCs locales por zona (~1.6% de nodos reales)
+    const zoneHubs = Array.from({ length: clusterCount }, () => []);
+    for (let c = 0; c < clusterCount; c++) {
+      const bucket = zoneBuckets[c];
+      if (clusters[c].isFuture || bucket.length === 0) continue;
+      const hubNum = Math.max(2, Math.round(bucket.length * 0.018));
+      // Ordenar por infoDensity para que los hubs sean notas densas
+      bucket.sort((a, b) => nodes[b].infoDensity - nodes[a].infoDensity);
+      for (let h = 0; h < Math.min(hubNum, bucket.length); h++) {
+        const idx = bucket[h];
+        nodes[idx].isHub = true;
+        nodes[idx].infoDensity = Math.max(0.75, nodes[idx].infoDensity);
+        zoneHubs[c].push(idx);
+      }
+    }
+
+    // Generar aristas con ley de potencias + puentes inter-zona + enlaces hacia [[?]]
+    const edgeSet = new Set();
+    const rawEdges = [];
+    const addEdge = (a, b, w, flags) => {
+      if (a === b) return;
+      const lo = a < b ? a : b;
+      const hi = a < b ? b : a;
+      const key = lo * 65536 + hi;
+      if (edgeSet.has(key)) return;
+      edgeSet.add(key);
+      rawEdges.push([a, b, w, flags]);
+      nodes[a].degree++;
+      nodes[b].degree++;
+      nodes[a].weightedDegree += w;
+      nodes[b].weightedDegree += w;
+      if (nodes[a].clusterId !== nodes[b].clusterId && !nodes[a].isFuture && !nodes[b].isFuture) {
+        nodes[a].isBridge = true;
+        nodes[b].isBridge = true;
+      }
+    };
+
+    const futureBucket = zoneBuckets[clusterCount - 1];
+
+    for (let c = 0; c < clusterCount - 1; c++) {
+      const bucket = zoneBuckets[c];
+      const hubs = zoneHubs[c];
+      const len = bucket.length;
+      if (len < 2) continue;
+
+      // Conectar hubs entre sí dentro de la zona
+      for (let h = 0; h < hubs.length; h++) {
+        const nextH = hubs[(h + 1) % hubs.length];
+        addEdge(hubs[h], nextH, 0.88 + rnd() * 0.12, EdgeKindFlag.EXPLICIT | EdgeKindFlag.BIDIRECTIONAL);
+      }
+
+      for (let k = 0; k < len; k++) {
+        const u = bucket[k];
+        // ~9% periferia / zarcillos sueltos con 0-1 conexión muy débil
+        const rollPerif = rnd();
+        if (rollPerif < 0.085 && !nodes[u].isHub) {
+          nodes[u].isPeripheral = true;
+          if (rollPerif > 0.025) {
+            const anchor = bucket[(rnd() * Math.min(len, Math.max(8, hubs.length * 4))) | 0];
+            addEdge(u, anchor, 0.08 + rnd() * 0.14, EdgeKindFlag.TAG_SHARED);
+          }
+          continue;
+        }
+
+        // Enlaces intrazona (preferential attachment hacia hubs y vecinos locales)
+        const localLinks = nodes[u].isHub ? 6 + ((rnd() * 8) | 0) : 1 + ((rnd() * 3.1) | 0);
+        for (let m = 0; m < localLinks; m++) {
+          let v;
+          if (rnd() < 0.44 && hubs.length > 0) {
+            v = hubs[(rnd() * hubs.length) | 0];
+          } else {
+            const span = Math.min(len - 1, 24);
+            const offset = ((rnd() - 0.5) * 2 * span) | 0;
+            v = bucket[(k + offset + len) % len];
+          }
+          const strong = (nodes[u].isHub || nodes[v].isHub) ? 0.62 + rnd() * 0.36 : 0.34 + rnd() * 0.52;
+          const flags = EdgeKindFlag.EXPLICIT | (rnd() < 0.32 ? EdgeKindFlag.BIDIRECTIONAL : 0);
+          addEdge(u, v, Math.min(1, strong), flags);
+        }
+
+        // Puentes inter-zona guiados por matriz de afinidad
+        const affs = zoneAff[c];
+        const bridgeChance = nodes[u].isHub ? 0.72 : 0.13;
+        if (affs.length > 0 && rnd() < bridgeChance) {
+          const [targetZone, affW] = affs[(rnd() * affs.length) | 0];
+          const tBucket = zoneBuckets[targetZone];
+          const tHubs = zoneHubs[targetZone];
+          if (tBucket.length > 0) {
+            const target = (rnd() < 0.55 && tHubs.length > 0)
+              ? tHubs[(rnd() * tHubs.length) | 0]
+              : tBucket[(rnd() * tBucket.length) | 0];
+            const w = Math.max(0.12, affW * (0.35 + rnd() * 0.48));
+            addEdge(u, target, Math.min(0.95, w), EdgeKindFlag.EXPLICIT);
+          }
+        }
+
+        // Enlaces hacia Conceptos Futuros [[?]] (física asimétrica)
+        if (futureBucket.length > 0 && rnd() < (nodes[u].isHub ? 0.25 : 0.032)) {
+          const fNode = futureBucket[(rnd() * futureBucket.length) | 0];
+          addEdge(u, fNode, 0.10 + rnd() * 0.16, EdgeKindFlag.FUTURE_LINK);
+        }
+      }
+    }
+
+    // Asegurar que cada concepto futuro tenga al menos 1 invocador real
+    for (let i = 0; i < futureBucket.length; i++) {
+      const fNode = futureBucket[i];
+      if (nodes[fNode].degree === 0) {
+        const z = (rnd() * (clusterCount - 1)) | 0;
+        const tBucket = zoneBuckets[z];
+        if (tBucket.length > 0) {
+          const invoker = tBucket[(rnd() * tBucket.length) | 0];
+          addEdge(invoker, fNode, 0.14 + rnd() * 0.12, EdgeKindFlag.FUTURE_LINK);
+        }
+      }
+    }
+
+    // Ordenar aristas por peso descendente para presupuesto dinámico O(1)
+    rawEdges.sort((a, b) => b[2] - a[2]);
+
+    const edgeCount = rawEdges.length;
+    const buffers = allocateSimulationBuffers(totalNodes, edgeCount, clusterCount);
+
+    for (let k = 0; k < clusterCount; k++) {
+      const c = clusters[k];
+      c.radius = c.isFuture ? 22 : (15 + Math.cbrt(Math.max(1, c.memberCount)) * 4.2);
+      buffers.clusterCentroids[k * 3] = c.centroid[0];
+      buffers.clusterCentroids[k * 3 + 1] = c.centroid[1];
+      buffers.clusterCentroids[k * 3 + 2] = c.centroid[2];
+      buffers.clusterColorsRgb[k * 3] = c.colorRgb[0];
+      buffers.clusterColorsRgb[k * 3 + 1] = c.colorRgb[1];
+      buffers.clusterColorsRgb[k * 3 + 2] = c.colorRgb[2];
+      buffers.clusterRadii[k] = c.radius;
+    }
+
+    // Escala logarítmica de peso gravitatorio para super-hubs
+    let maxLogW = 0.001;
+    const rawMass = new Float32Array(totalNodes);
+    for (let i = 0; i < totalNodes; i++) {
+      const n = nodes[i];
+      const lw = Math.log1p(n.weightedDegree) * 0.72 + n.infoDensity * 1.45;
+      rawMass[i] = lw;
+      if (!n.isFuture && lw > maxLogW) maxLogW = lw;
+    }
+
+    const hubIndices = [];
+    for (let i = 0; i < totalNodes; i++) {
+      const n = nodes[i];
+      const c = clusters[n.clusterId];
+      const normW = Math.min(1, rawMass[i] / maxLogW);
+      if (normW > 0.64 && !n.isFuture) n.isHub = true;
+
+      let flags = NodeFlag.NONE;
+      if (n.isHub) flags |= NodeFlag.HUB;
+      if (n.isBridge) flags |= NodeFlag.BRIDGE;
+      if (n.isFuture) flags |= NodeFlag.FUTURE;
+      if (n.isPeripheral) flags |= NodeFlag.PERIPHERAL;
+      buffers.nodeFlags[i] = flags;
+      buffers.nodeClusterIds[i] = n.clusterId;
+      buffers.nodeWeights[i] = normW;
+      buffers.nodeInfoDensity[i] = n.infoDensity;
+      buffers.nodeFocusState[i] = 1.0;
+
+      // Radio continuo: núcleos grandes solo para ejes gravitatorios, pequeños para débiles
+      const rad = n.isFuture
+        ? (0.95 + Math.min(0.85, Math.log1p(n.degree) * 0.35))
+        : (0.68 + Math.pow(normW, 1.35) * 3.15);
+      buffers.nodeRadii[i] = rad;
+      if (n.isHub) hubIndices.push(i);
+
+      // Posición inicial orgánica (hubs más internos, periferia como zarcillos exteriores)
+      const u1 = rnd(), u2 = rnd(), u3 = rnd();
+      const theta = u1 * Math.PI * 2;
+      const phi = Math.acos(2 * u2 - 1);
+      const radialBase = n.isPeripheral
+        ? c.radius * (1.25 + u3 * 0.85)
+        : n.isHub
+          ? c.radius * (0.18 + u3 * 0.42)
+          : c.radius * (0.28 + Math.cbrt(u3) * 0.88);
+
+      buffers.nodePositions[i * 3]     = c.centroid[0] + Math.sin(phi) * Math.cos(theta) * radialBase;
+      buffers.nodePositions[i * 3 + 1] = c.centroid[1] + Math.cos(phi) * radialBase * 0.84;
+      buffers.nodePositions[i * 3 + 2] = c.centroid[2] + Math.sin(phi) * Math.sin(theta) * radialBase;
+    }
+
+    // Construir CSR (Compressed Sparse Row) para vecindarios de 1-2 saltos en O(deg)
+    const degTemp = new Uint32Array(totalNodes);
+    for (let e = 0; e < edgeCount; e++) {
+      const [s, t, w, fl] = rawEdges[e];
+      buffers.edgeSources[e] = s;
+      buffers.edgeTargets[e] = t;
+      buffers.edgeWeights[e] = w;
+      buffers.edgeKindFlags[e] = fl;
+      degTemp[s]++;
+      degTemp[t]++;
+    }
+
+    const csrOffsets = new Uint32Array(totalNodes + 1);
+    for (let i = 0; i < totalNodes; i++) csrOffsets[i + 1] = csrOffsets[i] + degTemp[i];
+    const csrNeighbors = new Uint32Array(edgeCount * 2);
+    const csrEdgeIdx = new Uint32Array(edgeCount * 2);
+    const cursor = new Uint32Array(totalNodes);
+    for (let e = 0; e < edgeCount; e++) {
+      const s = buffers.edgeSources[e];
+      const t = buffers.edgeTargets[e];
+      const ps = csrOffsets[s] + cursor[s]++;
+      csrNeighbors[ps] = t; csrEdgeIdx[ps] = e;
+      const pt = csrOffsets[t] + cursor[t]++;
+      csrNeighbors[pt] = s; csrEdgeIdx[pt] = e;
+    }
+
+    return {
+      nodes, clusters, buffers, hubIndices: new Uint32Array(hubIndices),
+      csrOffsets, csrNeighbors, csrEdgeIdx,
+    };
+  }
+
+  /* ============================================================================
+   * 3. FÍSICA LIGERA ASIMÉTRICA O(N) (GRILLA HASH 3D + ENFRIAMIENTO A 0% CPU)
+   * ========================================================================== */
+  class LightAsymmetricPhysics {
+    constructor(dataset) {
+      this.dataset = dataset;
+      this.energy = 1.0;
+      this.tickCount = 0;
+      this.settled = false;
+      this.cellSize = 14.0;
+      this.hashMap = new Map();
+      // Pre-converger 22 pasos al arrancar para entregar silueta orgánica inmediata
+      for (let i = 0; i < 22; i++) this.step(0.65);
+      this.energy = 0.24;
+    }
+
+    reheat(fromChaos = false) {
+      this.settled = false;
+      this.tickCount = 0;
+      this.energy = fromChaos ? 1.0 : 0.42;
+      if (fromChaos) {
+        const { buffers, nodes } = this.dataset;
+        const rnd = mulberry32((Date.now() & 0xfffffff) ^ 918273);
+        for (let i = 0; i < buffers.nodeCount; i++) {
+          if (buffers.nodeFlags[i] & NodeFlag.PINNED) continue;
+          const rad = nodes[i].isFuture ? 135 : 85;
+          buffers.nodePositions[i * 3]     = (rnd() - 0.5) * rad * 2;
+          buffers.nodePositions[i * 3 + 1] = (rnd() - 0.5) * rad * 1.6;
+          buffers.nodePositions[i * 3 + 2] = (rnd() - 0.5) * rad * 2;
+          buffers.nodeVelocities[i * 3] = 0;
+          buffers.nodeVelocities[i * 3 + 1] = 0;
+          buffers.nodeVelocities[i * 3 + 2] = 0;
+        }
+      }
+    }
+
+    step(dtScale = 1.0) {
+      if (this.settled) return false;
+      const { buffers, clusters } = this.dataset;
+      const N = buffers.nodeCount;
+      const E = buffers.edgeCount;
+      const K = buffers.clusterCount;
+      const pos = buffers.nodePositions;
+      const vel = buffers.nodeVelocities;
+      const cIds = buffers.nodeClusterIds;
+      const flags = buffers.nodeFlags;
+      const cent = buffers.clusterCentroids;
+
+      const alpha = this.energy * dtScale;
+      const damp = 0.78;
+
+      // 1. Atracción suave hacia centroides de campo (y ancla separada para [[?]])
+      const kField = 0.032 * alpha;
+      for (let i = 0; i < N; i++) {
+        if (flags[i] & NodeFlag.PINNED) continue;
+        const cid = cIds[i];
+        const i3 = i * 3;
+        const c3 = cid * 3;
+        const isPerif = (flags[i] & NodeFlag.PERIPHERAL) !== 0;
+        const pull = isPerif ? kField * 0.28 : kField;
+        vel[i3]     = vel[i3] * damp     + (cent[c3]     - pos[i3]) * pull;
+        vel[i3 + 1] = vel[i3 + 1] * damp + (cent[c3 + 1] - pos[i3 + 1]) * pull;
+        vel[i3 + 2] = vel[i3 + 2] * damp + (cent[c3 + 2] - pos[i3 + 2]) * pull;
+      }
+
+      // 2. Resortes modulados por w_ij (regla asimétrica estricta para [[?]])
+      const eSrc = buffers.edgeSources;
+      const eDst = buffers.edgeTargets;
+      const eW = buffers.edgeWeights;
+      const eFl = buffers.edgeKindFlags;
+      const kSpring = 0.055 * alpha;
+
+      for (let e = 0; e < E; e++) {
+        const s = eSrc[e], t = eDst[e];
+        const w = eW[e];
+        const s3 = s * 3, t3 = t * 3;
+        const dx = pos[t3] - pos[s3];
+        const dy = pos[t3 + 1] - pos[s3 + 1];
+        const dz = pos[t3 + 2] - pos[s3 + 2];
+        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) + 0.01;
+        const isFutEdge = (eFl[e] & EdgeKindFlag.FUTURE_LINK) !== 0;
+
+        if (isFutEdge) {
+          // Solo el concepto futuro se orienta suavemente; NUNCA jala a la nota real
+          const fIdx = (flags[t] & NodeFlag.FUTURE) ? t : s;
+          if (!(flags[fIdx] & NodeFlag.PINNED)) {
+            const sign = fIdx === t ? -1 : 1;
+            const targetDist = 88.0;
+            const f = ((dist - targetDist) / dist) * kSpring * 0.14 * sign;
+            vel[fIdx * 3]     += dx * f;
+            vel[fIdx * 3 + 1] += dy * f;
+            vel[fIdx * 3 + 2] += dz * f;
+          }
+          continue;
+        }
+
+        const sameZone = cIds[s] === cIds[t];
+        const targetDist = sameZone ? (6.5 + (1 - w) * 18.0) : (26.0 + (1 - w) * 52.0);
+        const pull = ((dist - targetDist) / dist) * kSpring * (0.22 + w * 0.95);
+
+        if (!(flags[s] & NodeFlag.PINNED)) {
+          vel[s3] += dx * pull; vel[s3 + 1] += dy * pull; vel[s3 + 2] += dz * pull;
+        }
+        if (!(flags[t] & NodeFlag.PINNED)) {
+          vel[t3] -= dx * pull; vel[t3 + 1] -= dy * pull; vel[t3 + 2] -= dz * pull;
+        }
+      }
+
+      // 3. Repulsión local acotada en grilla hash 3D O(N)
+      const invCell = 1 / this.cellSize;
+      this.hashMap.clear();
+      const cells = this.hashMap;
+      for (let i = 0; i < N; i++) {
+        const i3 = i * 3;
+        const gx = Math.floor(pos[i3] * invCell);
+        const gy = Math.floor(pos[i3 + 1] * invCell);
+        const gz = Math.floor(pos[i3 + 2] * invCell);
+        const key = (gx * 73856093) ^ (gy * 19349663) ^ (gz * 83492791);
+        let list = cells.get(key);
+        if (!list) { list = []; cells.set(key, list); }
+        if (list.length < 18) list.push(i);
+      }
+
+      const kRep = 4.6 * alpha;
+      const rads = buffers.nodeRadii;
+      cells.forEach((bucket) => {
+        const blen = bucket.length;
+        for (let a = 0; a < blen; a++) {
+          const i = bucket[a], i3 = i * 3;
+          const ri = rads[i];
+          for (let b = a + 1; b < blen; b++) {
+            const j = bucket[b], j3 = j * 3;
+            const dx = pos[j3] - pos[i3];
+            const dy = pos[j3 + 1] - pos[i3 + 1];
+            const dz = pos[j3 + 2] - pos[i3 + 2];
+            const d2 = dx * dx + dy * dy + dz * dz + 0.65;
+            if (d2 > 180) continue;
+            const f = (kRep * (ri + rads[j]) * 0.5) / d2;
+            const fx = dx * f, fy = dy * f, fz = dz * f;
+            if (!(flags[i] & NodeFlag.PINNED)) { vel[i3] -= fx; vel[i3 + 1] -= fy; vel[i3 + 2] -= fz; }
+            if (!(flags[j] & NodeFlag.PINNED)) { vel[j3] += fx; vel[j3 + 1] += fy; vel[j3 + 2] += fz; }
+          }
+        }
+      });
+
+      // 4. Integración y cálculo de desplazamiento
+      let sumDisp = 0;
+      const maxStep = 2.6;
+      for (let i = 0; i < N; i++) {
+        if (flags[i] & NodeFlag.PINNED) continue;
+        const i3 = i * 3;
+        let vx = vel[i3], vy = vel[i3 + 1], vz = vel[i3 + 2];
+        const mag = Math.sqrt(vx * vx + vy * vy + vz * vz);
+        if (mag > maxStep) { const sc = maxStep / mag; vx *= sc; vy *= sc; vz *= sc; }
+        pos[i3] += vx; pos[i3 + 1] += vy; pos[i3 + 2] += vz;
+        sumDisp += mag;
+      }
+
+      // Actualizar centroides flotantes c_k cada 4 ticks
+      this.tickCount++;
+      if ((this.tickCount & 3) === 0) {
+        const sx = new Float32Array(K), sy = new Float32Array(K), sz = new Float32Array(K), sc = new Uint32Array(K);
+        for (let i = 0; i < N; i++) {
+          const cid = cIds[i];
+          sx[cid] += pos[i * 3]; sy[cid] += pos[i * 3 + 1]; sz[cid] += pos[i * 3 + 2]; sc[cid]++;
+        }
+        for (let k = 0; k < K; k++) {
+          if (sc[k] === 0) continue;
+          const inv = 1 / sc[k];
+          cent[k * 3]     = cent[k * 3] * 0.8 + (sx[k] * inv) * 0.2;
+          cent[k * 3 + 1] = cent[k * 3 + 1] * 0.8 + (sy[k] * inv) * 0.2;
+          cent[k * 3 + 2] = cent[k * 3 + 2] * 0.8 + (sz[k] * inv) * 0.2;
+          clusters[k].centroid = [cent[k * 3], cent[k * 3 + 1], cent[k * 3 + 2]];
+        }
+      }
+
+      this.energy *= 0.962;
+      const avgDisp = sumDisp / Math.max(1, N);
+      if (this.energy < 0.012 || (this.tickCount > 18 && avgDisp < 0.012)) {
+        this.energy = 0;
+        this.settled = true;
+      }
+      return true;
+    }
+  }
+
+  /* ============================================================================
+   * 4. ATLAS MATCAP 2x2 PROCEDURAL COMPARTIDO (256x256)
+   * ========================================================================== */
+  function buildMatCapAtlasCanvas() {
+    const size = 256;
+    const half = 128;
+    const c = document.createElement('canvas');
+    c.width = size; c.height = size;
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+
+    // 4 cuadrantes: [0,0]=Hub cristal oscuro, [1,0]=Estándar, [0,1]=Puente, [1,1]=Anillo [[?]]
+    for (let qy = 0; qy < 2; qy++) {
+      for (let qx = 0; qx < 2; qx++) {
+        const mode = qy * 2 + qx;
+        for (let y = 0; y < half; y++) {
+          const ny = 1.0 - ((y + 0.5) / half) * 2.0;
+          for (let x = 0; x < half; x++) {
+            const nx = ((x + 0.5) / half) * 2.0 - 1.0;
+            const r2 = nx * nx + ny * ny;
+            const r = Math.sqrt(Math.min(1, r2));
+            const nz = Math.sqrt(Math.max(0, 1.0 - Math.min(1, r2)));
+            const fresnel = Math.pow(1.0 - nz, 2.75);
+            // Luz suave de estudio superior izquierda (sin brillo plástico duro)
+            const studio = Math.max(0, nx * -0.45 + ny * 0.62 + nz * 0.64);
+            const rimSpec = Math.pow(Math.max(0, nx * 0.35 + ny * 0.72 + nz * 0.59), 10.0) * 0.55;
+
+            let tint = 0, core = 0, rim = 0;
+            if (mode === 0) {
+              // Hub cristal oscuro: interior profundo, núcleo suave y aro Fresnel nítido
+              tint = 0.14 + studio * 0.24;
+              core = Math.exp(-r2 * 5.8) * 0.68;
+              rim = fresnel * 1.15 + rimSpec;
+            } else if (mode === 1) {
+              // Nodo estándar: vidrio luminiscente limpio
+              tint = 0.28 + studio * 0.34;
+              core = Math.exp(-r2 * 3.8) * 0.78;
+              rim = fresnel * 0.92 + rimSpec * 0.7;
+            } else if (mode === 2) {
+              // Nodo puente: corona brillante y doble halo interno
+              tint = 0.30 + studio * 0.38;
+              core = Math.exp(-r2 * 4.5) * 0.85;
+              rim = Math.pow(1.0 - nz, 2.1) * 1.1 + rimSpec;
+            } else {
+              // Concepto futuro [[?]]: anillo hueco translúcido
+              tint = 0.06;
+              core = Math.exp(-Math.pow((r - 0.74) / 0.14, 2)) * 0.75;
+              rim = fresnel * 0.95;
+            }
+
+            const px = ((qy * half + y) * size + (qx * half + x)) * 4;
+            data[px]     = Math.min(255, Math.round(tint * 255));
+            data[px + 1] = Math.min(255, Math.round(core * 255));
+            data[px + 2] = Math.min(255, Math.round(rim * 255));
+            data[px + 3] = 255;
+          }
+        }
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return c;
+  }
+
+  function renderMatCapPreview(atlasCanvas, targetCanvas) {
+    const ctx = targetCanvas.getContext('2d');
+    const w = targetCanvas.width, h = targetCanvas.height;
+    ctx.fillStyle = '#03050a';
+    ctx.fillRect(0, 0, w, h);
+    // Dibujar representación cromática de los 4 cuadrantes para el usuario
+    const src = atlasCanvas.getContext('2d').getImageData(0, 0, 256, 256).data;
+    const out = ctx.createImageData(w, h);
+    const qColors = [
+      [56, 189, 248],
+      [168, 85, 247],
+      [45, 212, 191],
+      [125, 211, 252],
+    ];
+    for (let y = 0; y < h; y++) {
+      const sy = Math.floor((y / h) * 256);
+      const qy = y < h / 2 ? 0 : 1;
+      for (let x = 0; x < w; x++) {
+        const sx = Math.floor((x / w) * 256);
+        const qx = x < w / 2 ? 0 : 1;
+        const si = (sy * 256 + sx) * 4;
+        const oi = (y * w + x) * 4;
+        const tint = src[si] / 255;
+        const core = src[si + 1] / 255;
+        const rim = src[si + 2] / 255;
+        const col = qColors[qy * 2 + qx];
+        const lx = ((x % (w / 2)) / (w / 2)) * 2 - 1;
+        const ly = ((y % (h / 2)) / (h / 2)) * 2 - 1;
+        const inside = lx * lx + ly * ly <= 0.96 ? 1 : 0;
+        out.data[oi]     = Math.min(255, Math.round((col[0] * (tint + rim * 0.95) + 220 * core * 0.55) * inside));
+        out.data[oi + 1] = Math.min(255, Math.round((col[1] * (tint + rim * 0.95) + 235 * core * 0.55) * inside));
+        out.data[oi + 2] = Math.min(255, Math.round((col[2] * (tint + rim * 0.95) + 255 * core * 0.65) * inside));
+        out.data[oi + 3] = 255;
+      }
+    }
+    ctx.putImageData(out, 0, 0);
+  }
+
+  /* ============================================================================
+   * 5. ÁLGEBRA MATRICIAL 3D (CÁMARA + PROYECCIÓN + DOLLY-THROUGH)
+   * ========================================================================== */
+  function mat4Perspective(out, fovy, aspect, near, far) {
+    const f = 1.0 / Math.tan(fovy * 0.5);
+    out.fill(0);
+    out[0] = f / aspect;
+    out[5] = f;
+    out[10] = (far + near) / (near - far);
+    out[11] = -1;
+    out[14] = (2 * far * near) / (near - far);
+    return out;
+  }
+
+  function mat4LookAt(out, eye, target, up) {
+    let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+    let len = Math.hypot(zx, zy, zz) || 1;
+    zx /= len; zy /= len; zz /= len;
+
+    let xx = up[1] * zz - up[2] * zy;
+    let xy = up[2] * zx - up[0] * zz;
+    let xz = up[0] * zy - up[1] * zx;
+    len = Math.hypot(xx, xy, xz) || 1;
+    xx /= len; xy /= len; xz /= len;
+
+    const yx = zy * xz - zz * xy;
+    const yy = zz * xx - zx * xz;
+    const yz = zx * xy - zy * xx;
+
+    out[0] = xx; out[1] = yx; out[2] = zx; out[3] = 0;
+    out[4] = xy; out[5] = yy; out[6] = zy; out[7] = 0;
+    out[8] = xz; out[9] = yz; out[10] = zz; out[11] = 0;
+    out[12] = -(xx * eye[0] + xy * eye[1] + xz * eye[2]);
+    out[13] = -(yx * eye[0] + yy * eye[1] + yz * eye[2]);
+    out[14] = -(zx * eye[0] + zy * eye[1] + zz * eye[2]);
+    out[15] = 1;
+    return out;
+  }
+
+  function mat4Mul(out, a, b) {
+    for (let c = 0; c < 4; c++) {
+      const b0 = b[c * 4], b1 = b[c * 4 + 1], b2 = b[c * 4 + 2], b3 = b[c * 4 + 3];
+      out[c * 4]     = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
+      out[c * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
+      out[c * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
+      out[c * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
+    }
+    return out;
+  }
+
+  /* ============================================================================
+   * 6. SHADERS WEBGL2 (GLSL 300 ES) — 3-4 DRAW CALLS
+   * ========================================================================== */
+  const EDGE_VS = `#version 300 es
+precision highp float;
+layout(location = 0) in float aT;
+layout(location = 1) in vec3 aP0;
+layout(location = 2) in vec3 aP1;
+layout(location = 3) in vec3 aPc;
+layout(location = 4) in vec4 aMeta;  // x=weight, y=srcCluster, z=dstCluster, w=flags
+layout(location = 5) in float aFocus; // 0=dim, 1=normal, 2=focus
+
+uniform mat4 uViewProj;
+uniform vec3 uCamPos;
+uniform float uTime;
+uniform float uCurvature;
+uniform float uMinWeight;
+uniform float uIdleBright;
+uniform float uColorInt;
+uniform float uOpacity;
+uniform float uPulses;
+uniform vec3 uClusterColor[16];
+uniform vec4 uClusterBehavior[16]; // x=enabled, y=opacityScale
+
+out vec3 vColor;
+out float vAlpha;
+out float vT;
+out float vIsFuture;
+out float vPulse;
+
+vec3 breathe(vec3 p, float phase) {
+  float s = sin(uTime * 0.72 + phase) * 0.24;
+  return p + vec3(s * 0.4, s, -s * 0.35);
+}
+
+void main() {
+  int c0 = clamp(int(aMeta.y + 0.5), 0, 15);
+  int c1 = clamp(int(aMeta.z + 0.5), 0, 15);
+  float en = uClusterBehavior[c0].x * uClusterBehavior[c1].x;
+  float w = aMeta.x;
+  int fl = int(aMeta.w + 0.5);
+  bool isFut = (fl & 8) != 0;
+
+  if (en < 0.5 || (!isFut && w < uMinWeight && aFocus < 1.5)) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    vAlpha = 0.0;
+    return;
+  }
+
+  vec3 p0 = breathe(aP0, aMeta.y * 0.9 + aP0.x * 0.02);
+  vec3 p1 = breathe(aP1, aMeta.z * 0.9 + aP1.x * 0.02);
+  vec3 mid = (p0 + p1) * 0.5;
+  vec3 ctrl = mix(mid, aPc, clamp(uCurvature, 0.0, 1.4));
+
+  float it = 1.0 - aT;
+  vec3 pos = it * it * p0 + 2.0 * it * aT * ctrl + aT * aT * p1;
+
+  gl_Position = uViewProj * vec4(pos, 1.0);
+  float camDist = length(pos - uCamPos);
+  float distFade = 1.0 - smoothstep(260.0, 620.0, camDist) * 0.55;
+
+  vec3 col0 = uClusterColor[c0];
+  vec3 col1 = uClusterColor[c1];
+  vec3 baseCol = mix(col0, col1, aT);
+
+  // Fuerza de color proporcional a w_ij: relación débil = color desaturado/tenue
+  float luma = dot(baseCol, vec3(0.299, 0.587, 0.114));
+  float satMix = mix(0.28, 1.0, smoothstep(0.08, 0.85, w));
+  baseCol = mix(vec3(luma), baseCol, satMix) * uColorInt;
+
+  float focusBoost = aFocus > 1.5 ? 2.45 : (aFocus < 0.5 ? 0.14 : uIdleBright * 2.15);
+  float alphaBase = isFut
+    ? (0.14 * (aFocus > 1.5 ? 2.8 : 1.0))
+    : ((0.06 + w * 0.24) * uOpacity * (aFocus > 1.5 ? 2.8 : (aFocus < 0.5 ? 0.12 : 1.0)));
+
+  vColor = baseCol * focusBoost;
+  vAlpha = clamp(alphaBase * distFade, 0.0, 0.96);
+  vT = aT;
+  vIsFuture = isFut ? 1.0 : 0.0;
+  vPulse = (uPulses > 0.5 && aFocus > 1.5) ? 1.0 : 0.0;
+}
+`;
+
+  const EDGE_FS = `#version 300 es
+precision highp float;
+in vec3 vColor;
+in float vAlpha;
+in float vT;
+in float vIsFuture;
+in float vPulse;
+
+uniform float uTime;
+out vec4 fragColor;
+
+void main() {
+  if (vAlpha <= 0.004) discard;
+  float alpha = vAlpha;
+  vec3 col = vColor;
+
+  // Patrón etéreo punteado para conceptos futuros [[?]]
+  if (vIsFuture > 0.5) {
+    float dash = smoothstep(0.32, 0.5, fract(vT * 18.0));
+    alpha *= (0.28 + 0.72 * dash);
+  }
+
+  // Impulso sináptico en aristas enfocadas
+  if (vPulse > 0.5) {
+    float head = fract(uTime * 0.55);
+    float d = abs(vT - head);
+    float spark = exp(-d * d * 110.0);
+    col += vec3(0.55, 0.85, 1.0) * spark * 1.15;
+    alpha = min(1.0, alpha + spark * 0.55);
+  }
+
+  fragColor = vec4(col, alpha);
+}
+`;
+
+  const POINTS_VS = `#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec4 aMeta;  // x=radius, y=clusterId, z=weightNorm, w=flags
+layout(location = 2) in float aFocus; // 0=dim, 1=normal, 2=neighbor, 3=selected
+
+uniform mat4 uViewProj;
+uniform vec3 uCamPos;
+uniform float uTime;
+uniform float uViewportH;
+uniform float uGlobalSize;
+uniform float uHubScale;
+uniform int uSphereStyle;
+uniform vec3 uClusterColor[16];
+uniform vec4 uClusterBehavior[16];
+
+out vec3 vColor;
+out float vFocus;
+out float vLod;     // 0=cercana, 1=media, 2=lejana
+out float vFlags;
+
+void main() {
+  int cid = clamp(int(aMeta.y + 0.5), 0, 15);
+  if (uClusterBehavior[cid].x < 0.5) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    gl_PointSize = 0.0;
+    return;
+  }
+
+  int fl = int(aMeta.w + 0.5);
+  bool isHub = (fl & 2) != 0;
+  // En modo Vidrio/Mate/Anillo los hubs van en pasada dedicada con depthWrite
+  if (isHub && (uSphereStyle == 0 || uSphereStyle == 3 || uSphereStyle == 4)) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    gl_PointSize = 0.0;
+    return;
+  }
+
+  float phase = aMeta.y * 0.9 + aPos.x * 0.02;
+  float s = sin(uTime * 0.72 + phase) * 0.24;
+  vec3 pos = aPos + vec3(s * 0.4, s, -s * 0.35);
+
+  vec4 clip = uViewProj * vec4(pos, 1.0);
+  gl_Position = clip;
+
+  float dist = max(0.25, length(pos - uCamPos));
+  vLod = dist < 125.0 ? 0.0 : (dist < 295.0 ? 1.0 : 2.0);
+
+  float rad = aMeta.x * uGlobalSize * (isHub ? uHubScale : 1.0);
+  float focusScale = aFocus > 2.5 ? 1.38 : (aFocus > 1.5 ? 1.15 : 1.0);
+  float px = (rad * focusScale * uViewportH * 0.92) / max(0.3, clip.w);
+
+  // En capa lejana acotar tamaño para reducir fill-rate
+  float maxPx = vLod > 1.5 ? 6.5 : 44.0;
+  gl_PointSize = clamp(px, 1.6, maxPx);
+
+  vColor = uClusterColor[cid];
+  vFocus = aFocus;
+  vFlags = aMeta.w;
+}
+`;
+
+  const POINTS_FS = `#version 300 es
+precision highp float;
+in vec3 vColor;
+in float vFocus;
+in float vLod;
+in float vFlags;
+
+uniform sampler2D uMatCap;
+uniform int uSphereStyle;   // 0=Vidrio, 1=Luz, 2=Blanco, 3=Anillo, 4=Mate
+uniform float uIdleBright;
+uniform float uColorInt;
+uniform float uOpacity;
+uniform float uLodDebug;
+
+out vec4 fragColor;
+
+void main() {
+  vec2 uv = gl_PointCoord * 2.0 - 1.0;
+  uv.y = -uv.y;
+  float r2 = dot(uv, uv);
+  if (r2 > 1.0) discard;
+  float r = sqrt(r2);
+  float aa = 1.0 - smoothstep(0.84, 1.0, r);
+
+  int fl = int(vFlags + 0.5);
+  bool isPinned = (fl & 1) != 0;
+  bool isBridge = (fl & 4) != 0;
+  bool isFuture = (fl & 8) != 0;
+
+  vec3 baseCol = vColor * uColorInt;
+  if (uLodDebug > 0.5) {
+    baseCol = vLod < 0.5 ? vec3(0.22, 0.92, 0.52) : (vLod < 1.5 ? vec3(0.98, 0.78, 0.18) : vec3(0.96, 0.28, 0.36));
+  }
+
+  float bright = vFocus > 2.5 ? 2.45 : (vFocus > 1.5 ? 1.75 : (vFocus < 0.5 ? 0.16 : (0.55 + uIdleBright * 1.45)));
+  float alpha = (vFocus < 0.5 ? 0.18 : uOpacity) * aa;
+
+  // Capa lejana: disco ultra ligero
+  if (vLod > 1.5 && uLodDebug < 0.5) {
+    vec3 c = uSphereStyle == 2 && vFocus < 1.5 ? vec3(0.94) : baseCol;
+    float falloff = 1.0 - r2 * 0.65;
+    fragColor = vec4(c * bright * falloff, alpha * (isFuture ? 0.55 : 0.92));
+    return;
+  }
+
+  // Capa media: radial suave sin muestreo de textura
+  if (vLod > 0.5 && uSphereStyle != 3) {
+    float core = exp(-r2 * 2.6);
+    vec3 c = (uSphereStyle == 2 && vFocus < 1.5 && !isPinned) ? vec3(0.96) : baseCol;
+    vec3 outCol = mix(c * 0.55, c + vec3(0.25), core) * bright;
+    fragColor = vec4(outCol, alpha * (isFuture ? 0.55 : 0.92));
+    return;
+  }
+
+  vec3 outCol = baseCol;
+  float outAlpha = alpha;
+
+  if (uSphereStyle == 0) {
+    // VIDRIO (MatCap 2x2)
+    vec2 qOff = isFuture ? vec2(0.5, 0.5) : (isBridge ? vec2(0.0, 0.5) : vec2(0.5, 0.0));
+    vec2 mUv = qOff + (gl_PointCoord * 0.48 + 0.01);
+    vec3 mc = texture(uMatCap, mUv).rgb; // r=tint, g=core, b=rim
+    outCol = (baseCol * (mc.r * 0.85 + mc.b * 1.15) + mix(baseCol, vec3(1.0), 0.55) * mc.g * 0.72) * bright;
+    outAlpha *= isFuture ? (0.35 + mc.b * 0.65) : (0.72 + mc.b * 0.28);
+  } else if (uSphereStyle == 1) {
+    // LUZ (orbe bioluminiscente)
+    float core = exp(-r2 * 4.2);
+    float halo = exp(-r2 * 1.5) * 0.55;
+    outCol = (baseCol * halo + mix(baseCol, vec3(1.0), 0.62) * core) * bright * 1.15;
+    outAlpha *= clamp(core + halo, 0.0, 1.0);
+  } else if (uSphereStyle == 2) {
+    // BLANCO (punto estrella nítido; tiñe al enfocar/anclar)
+    vec3 starCol = (vFocus > 1.5 || isPinned) ? mix(vec3(1.0), baseCol, 0.68) : vec3(0.95, 0.97, 1.0);
+    float core = exp(-r2 * 3.8);
+    outCol = starCol * (0.45 + 0.95 * core) * bright;
+    outAlpha *= (0.35 + 0.65 * core);
+  } else if (uSphereStyle == 3) {
+    // ANILLO (cristal hueco Fresnel)
+    float ring = exp(-pow((r - 0.72) / 0.16, 2.0));
+    float innerDot = exp(-r2 * 14.0) * (isFuture ? 0.0 : 0.45);
+    outCol = (baseCol * ring * 1.35 + vec3(0.95) * innerDot) * bright;
+    outAlpha *= clamp(ring + innerDot + 0.08, 0.0, 1.0);
+  } else {
+    // MATE (editorial plano limpio)
+    float nz = sqrt(max(0.0, 1.0 - r2));
+    float shade = 0.78 + 0.22 * nz;
+    outCol = baseCol * shade * bright * 0.88;
+  }
+
+  // Aro dorado discreto para nodos anclados
+  if (isPinned) {
+    float pinRing = smoothstep(0.70, 0.84, r) * (1.0 - smoothstep(0.88, 0.99, r));
+    outCol = mix(outCol, vec3(1.0, 0.84, 0.28) * 1.4, pinRing);
+    outAlpha = max(outAlpha, pinRing * 0.95);
+  }
+
+  fragColor = vec4(outCol, clamp(outAlpha, 0.0, 1.0));
+}
+`;
+
+  const HUB_VS = `#version 300 es
+precision highp float;
+layout(location = 0) in vec2 aCorner;
+layout(location = 1) in vec3 aPos;
+layout(location = 2) in vec4 aMeta;  // x=radius, y=clusterId, z=weightNorm, w=flags
+layout(location = 3) in float aFocus;
+
+uniform mat4 uView;
+uniform mat4 uProj;
+uniform vec3 uCamPos;
+uniform float uTime;
+uniform float uGlobalSize;
+uniform float uHubScale;
+uniform vec3 uClusterColor[16];
+uniform vec4 uClusterBehavior[16];
+
+out vec2 vUv;
+out vec3 vColor;
+out float vFocus;
+out float vFlags;
+out float vLod;
+
+void main() {
+  int cid = clamp(int(aMeta.y + 0.5), 0, 15);
+  if (uClusterBehavior[cid].x < 0.5) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+
+  float phase = aMeta.y * 0.9 + aPos.x * 0.02;
+  float s = sin(uTime * 0.72 + phase) * 0.24;
+  vec3 worldPos = aPos + vec3(s * 0.4, s, -s * 0.35);
+
+  float dist = max(0.25, length(worldPos - uCamPos));
+  vLod = dist < 125.0 ? 0.0 : (dist < 295.0 ? 1.0 : 2.0);
+
+  float focusScale = aFocus > 2.5 ? 1.32 : (aFocus > 1.5 ? 1.12 : 1.0);
+  float rad = aMeta.x * uGlobalSize * uHubScale * focusScale * 0.95;
+
+  vec4 viewPos = uView * vec4(worldPos, 1.0);
+  viewPos.xy += aCorner * rad;
+  gl_Position = uProj * viewPos;
+
+  vUv = aCorner;
+  vColor = uClusterColor[cid];
+  vFocus = aFocus;
+  vFlags = aMeta.w;
+}
+`;
+
+  const HUB_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+in vec3 vColor;
+in float vFocus;
+in float vFlags;
+in float vLod;
+
+uniform sampler2D uMatCap;
+uniform int uSphereStyle;
+uniform float uIdleBright;
+uniform float uColorInt;
+uniform float uOpacity;
+uniform float uLodDebug;
+
+out vec4 fragColor;
+
+void main() {
+  float r2 = dot(vUv, vUv);
+  if (r2 > 1.0) discard;
+  float r = sqrt(r2);
+  float aa = 1.0 - smoothstep(0.88, 1.0, r);
+
+  int fl = int(vFlags + 0.5);
+  bool isPinned = (fl & 1) != 0;
+
+  vec3 baseCol = vColor * uColorInt;
+  if (uLodDebug > 0.5) {
+    baseCol = vLod < 0.5 ? vec3(0.22, 0.92, 0.52) : (vLod < 1.5 ? vec3(0.98, 0.78, 0.18) : vec3(0.96, 0.28, 0.36));
+  }
+
+  float bright = vFocus > 2.5 ? 2.35 : (vFocus > 1.5 ? 1.68 : (vFocus < 0.5 ? 0.22 : (0.58 + uIdleBright * 1.35)));
+  vec3 outCol;
+  float outAlpha = (vFocus < 0.5 ? 0.45 : max(0.86, uOpacity)) * aa;
+
+  if (uSphereStyle == 0) {
+    // Hub cristal oscuro (Opción B): centro profundo con contraste + borde Fresnel MatCap cuadrante 0
+    vec2 mUv = vec2((vUv.x * 0.5 + 0.5) * 0.48 + 0.01, (0.5 - vUv.y * 0.5) * 0.48 + 0.01);
+    vec3 mc = texture(uMatCap, mUv).rgb;
+    vec3 darkGlass = vec3(0.015, 0.02, 0.035) + baseCol * mc.r * 0.55;
+    vec3 coreGlow = mix(baseCol, vec3(1.0), 0.45) * mc.g * 0.85;
+    vec3 rimGlow = baseCol * mc.b * 1.38;
+    outCol = (darkGlass + (coreGlow + rimGlow) * bright);
+  } else if (uSphereStyle == 3) {
+    float ring = exp(-pow((r - 0.76) / 0.13, 2.0));
+    float core = exp(-r2 * 8.0) * 0.5;
+    outCol = vec3(0.01, 0.015, 0.025) + (baseCol * ring * 1.45 + mix(baseCol, vec3(1.0), 0.5) * core) * bright;
+  } else {
+    float nz = sqrt(max(0.0, 1.0 - r2));
+    outCol = baseCol * (0.68 + 0.32 * nz) * bright * 0.92;
+  }
+
+  if (isPinned) {
+    float pinRing = smoothstep(0.76, 0.88, r) * (1.0 - smoothstep(0.92, 1.0, r));
+    outCol = mix(outCol, vec3(1.0, 0.84, 0.28) * 1.4, pinRing);
+  }
+
+  fragColor = vec4(outCol, outAlpha);
+}
+`;
+
+  const WIRE_VS = `#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aPos;
+uniform mat4 uViewProj;
+uniform vec3 uCenter;
+uniform float uRadius;
+void main() {
+  gl_Position = uViewProj * vec4(uCenter + aPos * uRadius, 1.0);
+}
+`;
+
+  const WIRE_FS = `#version 300 es
+precision highp float;
+out vec4 fragColor;
+void main() {
+  fragColor = vec4(0.22, 0.74, 0.98, 0.34);
+}
+`;
+
+  /* ============================================================================
+   * 7. MOTOR PRINCIPAL WEBGL2 + CONTROLADOR TÁCTIL / DOLLY-THROUGH
+   * ========================================================================== */
+  const glCanvas = document.getElementById('gl');
+  const labelCanvas = document.getElementById('labels');
+  const labelCtx = labelCanvas.getContext('2d');
+
+  const gl = glCanvas.getContext('webgl2', {
+    antialias: false, alpha: false, depth: true, powerPreference: 'high-performance',
+  });
+  if (!gl) {
+    document.body.innerHTML = '<div style="padding:24px;color:#fff">WebGL2 no está disponible en este navegador.</div>';
+    return;
+  }
+
+  function compileShader(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      console.error('Shader error:', gl.getShaderInfoLog(s));
+    }
+    return s;
+  }
+  function createProgram(vs, fs) {
+    const p = gl.createProgram();
+    gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+      console.error('Program link error:', gl.getProgramInfoLog(p));
+    }
+    return p;
+  }
+
+  const progEdge = createProgram(EDGE_VS, EDGE_FS);
+  const progPts  = createProgram(POINTS_VS, POINTS_FS);
+  const progHub  = createProgram(HUB_VS, HUB_FS);
+  const progWire = createProgram(WIRE_VS, WIRE_FS);
+
+  // Textura MatCap compartida
+  const matcapAtlas = buildMatCapAtlasCanvas();
+  renderMatCapPreview(matcapAtlas, document.getElementById('matcapPreview'));
+  const matcapTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, matcapTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, matcapAtlas);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+  // Geometría wireframe de Esfera de Enfoque
+  function buildWireSphereVerts() {
+    const pts = [];
+    const rings = 36;
+    for (let ring = 0; ring < 3; ring++) {
+      for (let i = 0; i < rings; i++) {
+        const a0 = (i / rings) * Math.PI * 2;
+        const a1 = ((i + 1) / rings) * Math.PI * 2;
+        if (ring === 0) pts.push(Math.cos(a0), Math.sin(a0), 0, Math.cos(a1), Math.sin(a1), 0);
+        if (ring === 1) pts.push(Math.cos(a0), 0, Math.sin(a0), Math.cos(a1), 0, Math.sin(a1));
+        if (ring === 2) pts.push(0, Math.cos(a0), Math.sin(a0), 0, Math.cos(a1), Math.sin(a1));
+      }
+    }
+    return new Float32Array(pts);
+  }
+
+  const state = {
+    nodeCountTarget: 6000,
+    seed: 202632,
+    sphereStyle: 0,
+    sphereStyleNames: ['Vidrio', 'Luz', 'Blanco', 'Anillo', 'Mate'],
+    globalSize: 1.0,
+    hubScale: 1.0,
+    idleBright: 0.33,
+    colorInt: 1.35,
+    opacity: 0.86,
+    curvature: 0.62,
+    blendMode: 'chroma', // chroma | additive
+    focusMode: 'global', // global | neighborhood | sphere
+    focusHops: 1,
+    sphereRadius: 72,
+    pulses: true,
+    showLabels: true,
+    edgeBudget: 0.72,
+    minWeight: 0.14,
+    baseDpr: 1.25,
+    lodDebug: false,
+
+    selectedNode: -1,
+    contextNode: -1,
+    drawerOpen: false,
+  };
+
+  const cam = {
+    target: [0, 0, 0],
+    yaw: 0.58,
+    pitch: 0.24,
+    dist: 245,
+    velYaw: 0,
+    velPitch: 0,
+    eye: [0, 0, 245],
+    view: new Float32Array(16),
+    proj: new Float32Array(16),
+    vp: new Float32Array(16),
+    movingUntil: 0,
+    flyAnim: null,
+  };
+
+  let dataset = null;
+  let physics = null;
+
+  // GPU VAOs y Buffers
+  let vaoEdge, bufEdgeT, bufEdgeP0, bufEdgeP1, bufEdgePc, bufEdgeMeta, bufEdgeFocus;
+  let vaoPts, bufPtsPos, bufPtsMeta, bufPtsFocus;
+  let vaoHub, bufHubCorner, bufHubPos, bufHubMeta, bufHubFocus;
+  let vaoWire, bufWire, wireVertCount = 0;
+
+  let edgeP0Arr, edgeP1Arr, edgePcArr, edgeFocusArr;
+  let hubPosArr, hubMetaArr, hubFocusArr;
+
+  function initStaticVAOs() {
+    vaoWire = gl.createVertexArray();
+    gl.bindVertexArray(vaoWire);
+    const wv = buildWireSphereVerts();
+    wireVertCount = wv.length / 3;
+    bufWire = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufWire);
+    gl.bufferData(gl.ARRAY_BUFFER, wv, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+
+    vaoEdge = gl.createVertexArray();
+    bufEdgeT = gl.createBuffer();
+    bufEdgeP0 = gl.createBuffer();
+    bufEdgeP1 = gl.createBuffer();
+    bufEdgePc = gl.createBuffer();
+    bufEdgeMeta = gl.createBuffer();
+    bufEdgeFocus = gl.createBuffer();
+
+    vaoPts = gl.createVertexArray();
+    bufPtsPos = gl.createBuffer();
+    bufPtsMeta = gl.createBuffer();
+    bufPtsFocus = gl.createBuffer();
+
+    vaoHub = gl.createVertexArray();
+    bufHubCorner = gl.createBuffer();
+    bufHubPos = gl.createBuffer();
+    bufHubMeta = gl.createBuffer();
+    bufHubFocus = gl.createBuffer();
+    gl.bindVertexArray(null);
+  }
+  initStaticVAOs();
+
+  function uploadDatasetToGPU() {
+    const { buffers, hubIndices } = dataset;
+    const N = buffers.nodeCount;
+    const E = buffers.edgeCount;
+    const H = hubIndices.length;
+
+    // --- 1. Edges ---
+    edgeP0Arr = new Float32Array(E * 3);
+    edgeP1Arr = new Float32Array(E * 3);
+    edgePcArr = new Float32Array(E * 3);
+    const edgeMetaArr = new Float32Array(E * 4);
+    edgeFocusArr = new Float32Array(E);
+    edgeFocusArr.fill(1.0);
+
+    for (let e = 0; e < E; e++) {
+      const s = buffers.edgeSources[e], t = buffers.edgeTargets[e];
+      edgeMetaArr[e * 4]     = buffers.edgeWeights[e];
+      edgeMetaArr[e * 4 + 1] = buffers.nodeClusterIds[s];
+      edgeMetaArr[e * 4 + 2] = buffers.nodeClusterIds[t];
+      edgeMetaArr[e * 4 + 3] = buffers.edgeKindFlags[e];
+    }
+
+    gl.bindVertexArray(vaoEdge);
+    const tSteps = new Float32Array([0, 1/6, 2/6, 3/6, 4/6, 5/6, 1]);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufEdgeT);
+    gl.bufferData(gl.ARRAY_BUFFER, tSteps, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 1, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(0, 0);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufEdgeP0);
+    gl.bufferData(gl.ARRAY_BUFFER, edgeP0Arr, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(1, 1);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufEdgeP1);
+    gl.bufferData(gl.ARRAY_BUFFER, edgeP1Arr, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(2, 1);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufEdgePc);
+    gl.bufferData(gl.ARRAY_BUFFER, edgePcArr, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 3, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(3, 1);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufEdgeMeta);
+    gl.bufferData(gl.ARRAY_BUFFER, edgeMetaArr, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(4);
+    gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(4, 1);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufEdgeFocus);
+    gl.bufferData(gl.ARRAY_BUFFER, edgeFocusArr, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(5);
+    gl.vertexAttribPointer(5, 1, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(5, 1);
+
+    // --- 2. Points (all regular nodes) ---
+    const ptsMetaArr = new Float32Array(N * 4);
+    for (let i = 0; i < N; i++) {
+      ptsMetaArr[i * 4]     = buffers.nodeRadii[i];
+      ptsMetaArr[i * 4 + 1] = buffers.nodeClusterIds[i];
+      ptsMetaArr[i * 4 + 2] = buffers.nodeWeights[i];
+      ptsMetaArr[i * 4 + 3] = buffers.nodeFlags[i];
+    }
+
+    gl.bindVertexArray(vaoPts);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufPtsPos);
+    gl.bufferData(gl.ARRAY_BUFFER, buffers.nodePositions, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufPtsMeta);
+    gl.bufferData(gl.ARRAY_BUFFER, ptsMetaArr, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufPtsFocus);
+    gl.bufferData(gl.ARRAY_BUFFER, buffers.nodeFocusState, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 0, 0);
+
+    // --- 3. Hubs (instanced quads con depthWrite) ---
+    hubPosArr = new Float32Array(H * 3);
+    hubMetaArr = new Float32Array(H * 4);
+    hubFocusArr = new Float32Array(H);
+    for (let h = 0; h < H; h++) {
+      const idx = hubIndices[h];
+      hubMetaArr[h * 4]     = buffers.nodeRadii[idx];
+      hubMetaArr[h * 4 + 1] = buffers.nodeClusterIds[idx];
+      hubMetaArr[h * 4 + 2] = buffers.nodeWeights[idx];
+      hubMetaArr[h * 4 + 3] = buffers.nodeFlags[idx];
+      hubFocusArr[h] = 1.0;
+    }
+
+    gl.bindVertexArray(vaoHub);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufHubCorner);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(0, 0);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufHubPos);
+    gl.bufferData(gl.ARRAY_BUFFER, hubPosArr, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(1, 1);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufHubMeta);
+    gl.bufferData(gl.ARRAY_BUFFER, hubMetaArr, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(2, 1);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufHubFocus);
+    gl.bufferData(gl.ARRAY_BUFFER, hubFocusArr, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(3, 1);
+
+    gl.bindVertexArray(null);
+    syncDynamicPositionsToGPU();
+  }
+
+  function syncDynamicPositionsToGPU() {
+    const { buffers, hubIndices } = dataset;
+    const pos = buffers.nodePositions;
+    const cent = buffers.clusterCentroids;
+    const cIds = buffers.nodeClusterIds;
+    const eSrc = buffers.edgeSources;
+    const eDst = buffers.edgeTargets;
+    const eW = buffers.edgeWeights;
+    const E = buffers.edgeCount;
+
+    // Actualizar extremos y puntos de control Bézier rodeando el espacio negativo
+    for (let e = 0; e < E; e++) {
+      const s = eSrc[e], t = eDst[e];
+      const s3 = s * 3, t3 = t * 3, e3 = e * 3;
+      const sx = pos[s3], sy = pos[s3 + 1], sz = pos[s3 + 2];
+      const tx = pos[t3], ty = pos[t3 + 1], tz = pos[t3 + 2];
+
+      edgeP0Arr[e3] = sx; edgeP0Arr[e3 + 1] = sy; edgeP0Arr[e3 + 2] = sz;
+      edgeP1Arr[e3] = tx; edgeP1Arr[e3 + 1] = ty; edgeP1Arr[e3 + 2] = tz;
+
+      const cs = cIds[s], ct = cIds[t];
+      const mx = (sx + tx) * 0.5, my = (sy + ty) * 0.5, mz = (sz + tz) * 0.5;
+      if (cs === ct) {
+        const c3 = cs * 3;
+        const b = 0.25 * (1.0 - eW[e] * 0.55);
+        edgePcArr[e3]     = mx + (cent[c3] - mx) * b;
+        edgePcArr[e3 + 1] = my + (cent[c3 + 1] - my) * b;
+        edgePcArr[e3 + 2] = mz + (cent[c3 + 2] - mz) * b;
+      } else {
+        const cs3 = cs * 3, ct3 = ct * 3;
+        const cmx = (cent[cs3] + cent[ct3]) * 0.5;
+        const cmy = (cent[cs3 + 1] + cent[ct3 + 1]) * 0.5;
+        const cmz = (cent[cs3 + 2] + cent[ct3 + 2]) * 0.5;
+        const len = Math.hypot(cmx, cmy, cmz) + 0.01;
+        const bow = (1.0 - eW[e] * 0.5) * 20.0;
+        edgePcArr[e3]     = cmx + (cmx / len) * bow;
+        edgePcArr[e3 + 1] = cmy + (cmy / len) * bow + 6.0;
+        edgePcArr[e3 + 2] = cmz + (cmz / len) * bow;
+      }
+    }
+
+    for (let h = 0; h < hubIndices.length; h++) {
+      const idx = hubIndices[h] * 3;
+      hubPosArr[h * 3]     = pos[idx];
+      hubPosArr[h * 3 + 1] = pos[idx + 1];
+      hubPosArr[h * 3 + 2] = pos[idx + 2];
+    }
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufPtsPos);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, pos);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufEdgeP0);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, edgeP0Arr);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufEdgeP1);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, edgeP1Arr);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufEdgePc);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, edgePcArr);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufHubPos);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, hubPosArr);
+  }
+
+  function syncFlagsToGPU() {
+    const { buffers, hubIndices } = dataset;
+    const N = buffers.nodeCount;
+    const ptsMetaArr = new Float32Array(N * 4);
+    for (let i = 0; i < N; i++) {
+      ptsMetaArr[i * 4]     = buffers.nodeRadii[i];
+      ptsMetaArr[i * 4 + 1] = buffers.nodeClusterIds[i];
+      ptsMetaArr[i * 4 + 2] = buffers.nodeWeights[i];
+      ptsMetaArr[i * 4 + 3] = buffers.nodeFlags[i];
+    }
+    for (let h = 0; h < hubIndices.length; h++) {
+      const idx = hubIndices[h];
+      hubMetaArr[h * 4 + 3] = buffers.nodeFlags[idx];
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufPtsMeta);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, ptsMetaArr);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufHubMeta);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, hubMetaArr);
+  }
+
+  function updateFocusMasks() {
+    const { buffers, hubIndices, csrOffsets, csrNeighbors, csrEdgeIdx } = dataset;
+    const N = buffers.nodeCount;
+    const E = buffers.edgeCount;
+    const nf = buffers.nodeFocusState;
+
+    if (state.selectedNode < 0 || state.focusMode === 'global') {
+      nf.fill(1.0);
+      edgeFocusArr.fill(1.0);
+    } else if (state.focusMode === 'neighborhood') {
+      nf.fill(0.0);
+      edgeFocusArr.fill(0.0);
+      const root = state.selectedNode;
+      nf[root] = 3.0;
+      const visited = new Uint8Array(N);
+      visited[root] = 1;
+      let frontier = [root];
+
+      for (let hop = 0; hop < state.focusHops; hop++) {
+        const next = [];
+        for (let f = 0; f < frontier.length; f++) {
+          const u = frontier[f];
+          const start = csrOffsets[u], end = csrOffsets[u + 1];
+          for (let k = start; k < end; k++) {
+            const v = csrNeighbors[k];
+            const e = csrEdgeIdx[k];
+            edgeFocusArr[e] = 2.0;
+            if (!visited[v]) {
+              visited[v] = 1;
+              nf[v] = 2.0;
+              next.push(v);
+            }
+          }
+        }
+        frontier = next;
+      }
+    } else if (state.focusMode === 'sphere') {
+      const root = state.selectedNode;
+      const pos = buffers.nodePositions;
+      const rx = pos[root * 3], ry = pos[root * 3 + 1], rz = pos[root * 3 + 2];
+      const r2Max = state.sphereRadius * state.sphereRadius;
+      for (let i = 0; i < N; i++) {
+        const dx = pos[i * 3] - rx, dy = pos[i * 3 + 1] - ry, dz = pos[i * 3 + 2] - rz;
+        nf[i] = i === root ? 3.0 : (dx * dx + dy * dy + dz * dz <= r2Max ? 2.0 : 0.0);
+      }
+      for (let e = 0; e < E; e++) {
+        const s = buffers.edgeSources[e], t = buffers.edgeTargets[e];
+        edgeFocusArr[e] = (nf[s] > 1.0 && nf[t] > 1.0) ? 2.0 : 0.0;
+      }
+    }
+
+    for (let h = 0; h < hubIndices.length; h++) hubFocusArr[h] = nf[hubIndices[h]];
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufPtsFocus);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, nf);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufEdgeFocus);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, edgeFocusArr);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufHubFocus);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, hubFocusArr);
+  }
+
+  /* ============================================================================
+   * 8. CÁMARA INTERNA (DOLLY-THROUGH + WASD + ÓRBITA TÁCTIL CON INERCIA)
+   * ========================================================================== */
+  let viewW = 1, viewH = 1, activeDpr = 1.25;
+
+  function resizeCanvas(isMoving = false) {
+    const rect = glCanvas.parentElement.getBoundingClientRect();
+    viewW = Math.max(1, Math.floor(rect.width));
+    viewH = Math.max(1, Math.floor(rect.height));
+    const scale = isMoving ? 0.85 : 1.0;
+    const dpr = Math.min(window.devicePixelRatio || 1, state.baseDpr) * scale;
+    if (Math.abs(dpr - activeDpr) > 0.01 || glCanvas.width !== Math.floor(viewW * dpr) || glCanvas.height !== Math.floor(viewH * dpr)) {
+      activeDpr = dpr;
+      glCanvas.width = Math.max(1, Math.floor(viewW * dpr));
+      glCanvas.height = Math.max(1, Math.floor(viewH * dpr));
+      gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+    }
+    const lDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    if (labelCanvas.width !== Math.floor(viewW * lDpr) || labelCanvas.height !== Math.floor(viewH * lDpr)) {
+      labelCanvas.width = Math.max(1, Math.floor(viewW * lDpr));
+      labelCanvas.height = Math.max(1, Math.floor(viewH * lDpr));
+      labelCtx.setTransform(lDpr, 0, 0, lDpr, 0, 0);
+    }
+  }
+
+  function updateCameraMatrices() {
+    const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+    const cy = Math.cos(cam.yaw),   sy = Math.sin(cam.yaw);
+    cam.eye[0] = cam.target[0] + cam.dist * cp * sy;
+    cam.eye[1] = cam.target[1] + cam.dist * sp;
+    cam.eye[2] = cam.target[2] + cam.dist * cp * cy;
+
+    mat4Perspective(cam.proj, (54 * Math.PI) / 180, viewW / viewH, 0.08, 3500);
+    mat4LookAt(cam.view, cam.eye, cam.target, [0, 1, 0]);
+    mat4Mul(cam.vp, cam.proj, cam.view);
+  }
+
+  function projectWorld(x, y, z) {
+    const m = cam.vp;
+    const cx = m[0] * x + m[4] * y + m[8] * z + m[12];
+    const cy = m[1] * x + m[5] * y + m[9] * z + m[13];
+    const cz = m[2] * x + m[6] * y + m[10] * z + m[14];
+    const cw = m[3] * x + m[7] * y + m[11] * z + m[15];
+    if (cw <= 0.08) return null;
+    return [
+      (cx / cw * 0.5 + 0.5) * viewW,
+      (0.5 - cy / cw * 0.5) * viewH,
+      cz / cw,
+      cw,
+    ];
+  }
+
+  function flyTo(targetPos, targetDist) {
+    cam.flyAnim = {
+      startT: performance.now(),
+      dur: 580,
+      fromTarget: [...cam.target],
+      toTarget: [...targetPos],
+      fromDist: cam.dist,
+      toDist: targetDist,
+    };
+    cam.velYaw = 0; cam.velPitch = 0;
+  }
+
+  function applyZoom(deltaScale) {
+    cam.movingUntil = performance.now() + 260;
+    const nextDist = cam.dist * deltaScale;
+    if (nextDist < 1.2) {
+      // Dolly-Through: empujar el target hacia adelante para atravesar el tejido
+      const dirX = cam.target[0] - cam.eye[0];
+      const dirY = cam.target[1] - cam.eye[1];
+      const dirZ = cam.target[2] - cam.eye[2];
+      const len = Math.hypot(dirX, dirY, dirZ) || 1;
+      const push = (1.2 - nextDist) * 4.5 + 2.2;
+      cam.target[0] += (dirX / len) * push;
+      cam.target[1] += (dirY / len) * push;
+      cam.target[2] += (dirZ / len) * push;
+      cam.dist = 1.2;
+    } else {
+      cam.dist = Math.min(720, nextDist);
+    }
+  }
+
+  function panCamera(dxPx, dyPx) {
+    cam.movingUntil = performance.now() + 260;
+    const scale = cam.dist * 0.0018;
+    const rx = cam.view[0], ry = cam.view[4], rz = cam.view[8];
+    const ux = cam.view[1], uy = cam.view[5], uz = cam.view[9];
+    cam.target[0] -= (rx * dxPx - ux * dyPx) * scale;
+    cam.target[1] -= (ry * dxPx - uy * dyPx) * scale;
+    cam.target[2] -= (rz * dxPx - uz * dyPx) * scale;
+  }
+
+  function pickNodeAt(clientX, clientY) {
+    const rect = glCanvas.getBoundingClientRect();
+    const px = clientX - rect.left;
+    const py = clientY - rect.top;
+    const { buffers, clusters } = dataset;
+    const pos = buffers.nodePositions;
+    const rads = buffers.nodeRadii;
+    const cIds = buffers.nodeClusterIds;
+    const flags = buffers.nodeFlags;
+
+    let bestIdx = -1;
+    let bestScore = Infinity;
+
+    for (let i = 0; i < buffers.nodeCount; i++) {
+      if (!clusters[cIds[i]].enabled) continue;
+      const p = projectWorld(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+      if (!p || p[0] < -20 || p[0] > viewW + 20 || p[1] < -20 || p[1] > viewH + 20) continue;
+      const isHub = (flags[i] & NodeFlag.HUB) !== 0;
+      const rWorld = rads[i] * state.globalSize * (isHub ? state.hubScale : 1.0);
+      const rPx = Math.max(11, Math.min(36, (rWorld * viewH * 0.55) / p[3] + 7));
+      const d = Math.hypot(p[0] - px, p[1] - py);
+      if (d <= rPx) {
+        const score = d + p[3] * 0.015;
+        if (score < bestScore) { bestScore = score; bestIdx = i; }
+      }
+    }
+    return bestIdx;
+  }
+
+  // Gestos táctiles iOS + Ratón + WASD
+  const pointers = new Map();
+  let lastTapTime = 0, lastTapNode = -1;
+  let longPressTimer = null;
+  let downPos = null, dragged = false;
+  let prevPinchDist = 0, prevMid = null;
+  const keysDown = new Set();
+
+  glCanvas.addEventListener('pointerdown', (e) => {
+    hideCtxMenu();
+    glCanvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    cam.flyAnim = null;
+
+    if (pointers.size === 1 && e.button === 0) {
+      downPos = { x: e.clientX, y: e.clientY };
+      dragged = false;
+      clearTimeout(longPressTimer);
+      longPressTimer = setTimeout(() => {
+        if (!dragged && pointers.size === 1) {
+          const hit = pickNodeAt(e.clientX, e.clientY);
+          if (hit >= 0) openCtxMenu(hit, e.clientX, e.clientY);
+        }
+      }, 460);
+    } else if (pointers.size === 2) {
+      clearTimeout(longPressTimer);
+      const pts = [...pointers.values()];
+      prevPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      prevMid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
+    }
+  });
+
+  glCanvas.addEventListener('pointermove', (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    const prev = pointers.get(e.pointerId);
+    const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (downPos && Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 6) {
+      dragged = true;
+      clearTimeout(longPressTimer);
+    }
+
+    if (pointers.size === 1) {
+      if (e.buttons === 2 || e.shiftKey) {
+        panCamera(dx, dy);
+      } else {
+        cam.movingUntil = performance.now() + 260;
+        cam.yaw -= dx * 0.0055;
+        cam.pitch = Math.max(-1.48, Math.min(1.48, cam.pitch + dy * 0.0055));
+        cam.velYaw = -dx * 0.0042;
+        cam.velPitch = dy * 0.0042;
+      }
+    } else if (pointers.size === 2) {
+      const pts = [...pointers.values()];
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const mid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
+      if (prevPinchDist > 1) applyZoom(prevPinchDist / Math.max(1, dist));
+      if (prevMid) panCamera(mid.x - prevMid.x, mid.y - prevMid.y);
+      prevPinchDist = dist;
+      prevMid = mid;
+    }
+  });
+
+  glCanvas.addEventListener('pointerup', (e) => {
+    clearTimeout(longPressTimer);
+    const wasSingle = pointers.size === 1;
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) { prevPinchDist = 0; prevMid = null; }
+
+    if (wasSingle && !dragged && e.button === 0) {
+      const hit = pickNodeAt(e.clientX, e.clientY);
+      const now = performance.now();
+      if (hit >= 0) {
+        if (hit === lastTapNode && now - lastTapTime < 340) {
+          triggerOpenNote(hit);
+        } else {
+          selectNode(hit);
+        }
+        lastTapNode = hit;
+        lastTapTime = now;
+      } else {
+        clearSelection();
+      }
+    }
+  });
+
+  glCanvas.addEventListener('pointercancel', (e) => {
+    clearTimeout(longPressTimer);
+    pointers.delete(e.pointerId);
+  });
+
+  glCanvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    cam.flyAnim = null;
+    applyZoom(e.deltaY > 0 ? 1.11 : 0.90);
+  }, { passive: false });
+
+  glCanvas.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const hit = pickNodeAt(e.clientX, e.clientY);
+    if (hit >= 0) openCtxMenu(hit, e.clientX, e.clientY);
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT') return;
+    const k = e.key.toLowerCase();
+    if (['w', 'a', 's', 'd', 'q', 'e'].includes(k)) keysDown.add(k);
+    if (k === 'escape') { clearSelection(); hideCtxMenu(); }
+  });
+  window.addEventListener('keyup', (e) => keysDown.delete(e.key.toLowerCase()));
+
+  /* ============================================================================
+   * 9. ETIQUETAS 2D LIGERAS (THROTTLE ~15 HZ, MÁXIMO 28, SIN SOLAPAMIENTO)
+   * ========================================================================== */
+  let lastLabelDraw = 0;
+  function drawLabels2D(now) {
+    if (now - lastLabelDraw < 66) return;
+    lastLabelDraw = now;
+    labelCtx.clearRect(0, 0, viewW, viewH);
+    if (!state.showLabels || !dataset) return;
+
+    const { clusters, nodes, buffers } = dataset;
+    const pos = buffers.nodePositions;
+    const placed = [];
+    const collides = (x, y, w, h) => {
+      for (let i = 0; i < placed.length; i++) {
+        const b = placed[i];
+        if (Math.abs(x - b[0]) < (w + b[2]) * 0.52 && Math.abs(y - b[1]) < (h + b[3]) * 0.65) return true;
+      }
+      return false;
+    };
+
+    // 1. Centroides de campo activos (siempre prioridad en vista macro/media)
+    labelCtx.textAlign = 'center';
+    labelCtx.textBaseline = 'middle';
+    for (let k = 0; k < clusters.length; k++) {
+      const c = clusters[k];
+      if (!c.enabled) continue;
+      const p = projectWorld(c.centroid[0], c.centroid[1], c.centroid[2]);
+      if (!p || p[0] < 30 || p[0] > viewW - 30 || p[1] < 48 || p[1] > viewH - 28) continue;
+      labelCtx.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
+      const w = labelCtx.measureText(c.label).width + 14;
+      if (collides(p[0], p[1], w, 18)) continue;
+      placed.push([p[0], p[1], w, 18]);
+
+      labelCtx.fillStyle = 'rgba(4, 7, 14, 0.70)';
+      labelCtx.beginPath();
+      labelCtx.roundRect(p[0] - w * 0.5, p[1] - 9, w, 18, 9);
+      labelCtx.fill();
+      labelCtx.strokeStyle = c.colorHex + '66';
+      labelCtx.lineWidth = 1;
+      labelCtx.stroke();
+      labelCtx.fillStyle = '#e2e8f0';
+      labelCtx.fillText(c.label, p[0], p[1] + 0.5);
+    }
+
+    // 2. Nodos cercanos / enfocados hasta tope estricto de 28 etiquetas
+    const candidates = [];
+    const nf = buffers.nodeFocusState;
+    for (let i = 0; i < buffers.nodeCount; i++) {
+      if (!clusters[nodes[i].clusterId].enabled) continue;
+      const f = nf[i];
+      if (state.selectedNode >= 0 && f < 1.5) continue;
+      if (state.selectedNode < 0 && !nodes[i].isHub && cam.dist > 90) continue;
+
+      const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+      const d = Math.hypot(x - cam.eye[0], y - cam.eye[1], z - cam.eye[2]);
+      if (d > 260 && f < 2.5) continue;
+      const p = projectWorld(x, y, z);
+      if (!p || p[0] < 24 || p[0] > viewW - 24 || p[1] < 48 || p[1] > viewH - 24) continue;
+      const prio = (f > 2.5 ? 1000 : (f > 1.5 ? 300 : 0)) + (nodes[i].isHub ? 120 : 0) - d;
+      candidates.push([prio, i, p[0], p[1]]);
+    }
+    candidates.sort((a, b) => b[0] - a[0]);
+
+    labelCtx.font = '500 10.5px -apple-system, BlinkMacSystemFont, sans-serif';
+    for (let c = 0; c < candidates.length && placed.length < 28; c++) {
+      const [, idx, sx, sy] = candidates[c];
+      const text = nodes[idx].label;
+      const w = labelCtx.measureText(text).width + 10;
+      const ly = sy - 14;
+      if (collides(sx, ly, w, 16)) continue;
+      placed.push([sx, ly, w, 16]);
+      labelCtx.fillStyle = idx === state.selectedNode ? 'rgba(56, 189, 248, 0.28)' : 'rgba(2, 4, 10, 0.68)';
+      labelCtx.beginPath();
+      labelCtx.roundRect(sx - w * 0.5, ly - 8, w, 16, 6);
+      labelCtx.fill();
+      labelCtx.fillStyle = idx === state.selectedNode ? '#ffffff' : '#cbd5e1';
+      labelCtx.fillText(text, sx, ly + 0.5);
+    }
+  }
+
+  /* ============================================================================
+   * 10. INTERFAZ, EVENTOS Y SINCRONIZACIÓN DE CONTROLES
+   * ========================================================================== */
+  const elSimDot = document.getElementById('simDot');
+  const elSimLabel = document.getElementById('simLabel');
+  const elFpsVal = document.getElementById('fpsVal');
+  const elNodeBadge = document.getElementById('nodeCountBadge');
+  const elDrawer = document.getElementById('drawer');
+  const elNodeCard = document.getElementById('nodeCard');
+  const elCtxMenu = document.getElementById('ctxMenu');
+  const elToast = document.getElementById('toast');
+  let toastTimer = null;
+
+  function showToast(msg) {
+    elToast.textContent = msg;
+    elToast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => elToast.classList.remove('show'), 2200);
+  }
+
+  function updateSimBadge() {
+    if (physics && !physics.settled) {
+      elSimDot.classList.add('running');
+      elSimLabel.textContent = `Simulando · ${Math.round(physics.energy * 100)}%`;
+    } else {
+      elSimDot.classList.remove('running');
+      elSimLabel.textContent = 'Reposo · 0% CPU';
+    }
+  }
+
+  function selectNode(idx) {
+    state.selectedNode = idx;
+    if (state.focusMode === 'global') {
+      state.focusMode = 'neighborhood';
+      syncFocusButtons();
+    }
+    updateFocusMasks();
+    const n = dataset.nodes[idx];
+    const c = dataset.clusters[n.clusterId];
+    const pinned = (dataset.buffers.nodeFlags[idx] & NodeFlag.PINNED) !== 0;
+
+    document.getElementById('cardTitle').textContent = n.label;
+    document.getElementById('cardDot').style.background = c.colorHex;
+    document.getElementById('cardZone').textContent = c.label;
+    document.getElementById('cardDeg').textContent = String(n.degree);
+    document.getElementById('cardInfo').textContent = `${Math.round(n.infoDensity * 100)}%`;
+    document.getElementById('cardRole').textContent = n.isFuture ? 'Futuro [[?]]' : (n.isHub ? 'Hub / MOC' : (n.isBridge ? 'Puente' : (n.isPeripheral ? 'Periferia' : 'Atómica')));
+    document.getElementById('btnPinNode').textContent = pinned ? 'Desanclar' : 'Anclar';
+    elNodeCard.classList.add('visible');
+    elNodeCard.classList.toggle('shift-up', state.drawerOpen);
+  }
+
+  function clearSelection() {
+    state.selectedNode = -1;
+    elNodeCard.classList.remove('visible');
+    updateFocusMasks();
+  }
+
+  function triggerOpenNote(idx) {
+    const n = dataset.nodes[idx];
+    showToast(`onOpenNote → ${n.label}`);
+  }
+
+  function togglePin(idx) {
+    const f = dataset.buffers.nodeFlags[idx];
+    const nowPinned = (f & NodeFlag.PINNED) === 0;
+    dataset.buffers.nodeFlags[idx] = nowPinned ? (f | NodeFlag.PINNED) : (f & ~NodeFlag.PINNED);
+    syncFlagsToGPU();
+    if (state.selectedNode === idx) {
+      document.getElementById('btnPinNode').textContent = nowPinned ? 'Desanclar' : 'Anclar';
+    }
+    showToast(nowPinned ? `Anclada: ${dataset.nodes[idx].label}` : `Desanclada: ${dataset.nodes[idx].label}`);
+  }
+
+  function enterNode(idx) {
+    const p = dataset.buffers.nodePositions;
+    flyTo([p[idx * 3], p[idx * 3 + 1], p[idx * 3 + 2]], 18);
+  }
+
+  function openCtxMenu(idx, x, y) {
+    state.contextNode = idx;
+    selectNode(idx);
+    const pinned = (dataset.buffers.nodeFlags[idx] & NodeFlag.PINNED) !== 0;
+    document.getElementById('ctxPin').textContent = pinned ? 'Desanclar neurona' : 'Anclar neurona';
+    elCtxMenu.style.left = `${Math.min(viewW - 190, Math.max(8, x))}px`;
+    elCtxMenu.style.top  = `${Math.min(viewH - 160, Math.max(48, y))}px`;
+    elCtxMenu.classList.add('visible');
+  }
+  function hideCtxMenu() { elCtxMenu.classList.remove('visible'); }
+
+  function renderClusterList() {
+    const box = document.getElementById('clusterList');
+    box.innerHTML = '';
+    dataset.clusters.forEach((c) => {
+      const row = document.createElement('div');
+      row.className = 'cluster-item' + (c.enabled ? '' : ' off');
+      row.innerHTML = `<div class="cluster-left"><span class="swatch" style="background:${c.colorHex}"></span><span class="cluster-name">${c.label}</span></div><span class="cluster-cnt">${c.memberCount}</span>`;
+      row.addEventListener('click', () => {
+        c.enabled = !c.enabled;
+        row.classList.toggle('off', !c.enabled);
+      });
+      box.appendChild(row);
+    });
+  }
+
+  function syncSphereStyleUI() {
+    document.getElementById('btnQuickSphere').textContent = `● ${state.sphereStyleNames[state.sphereStyle]}`;
+    document.querySelectorAll('#sphereStyleGroup .seg-btn').forEach((b) => {
+      b.classList.toggle('active', Number(b.dataset.style) === state.sphereStyle);
+    });
+  }
+
+  function syncFocusButtons() {
+    document.querySelectorAll('#focusModeGroup .seg-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.focus === state.focusMode);
+    });
+  }
+
+  // Botones HUD
+  document.getElementById('btnToggleDrawer').addEventListener('click', (e) => {
+    state.drawerOpen = !state.drawerOpen;
+    elDrawer.classList.toggle('collapsed', !state.drawerOpen);
+    e.currentTarget.classList.toggle('active', state.drawerOpen);
+    elNodeCard.classList.toggle('shift-up', state.drawerOpen);
+  });
+
+  document.getElementById('btnQuickSphere').addEventListener('click', () => {
+    state.sphereStyle = (state.sphereStyle + 1) % 5;
+    syncSphereStyleUI();
+  });
+
+  document.getElementById('btnResetCam').addEventListener('click', () => {
+    flyTo([0, 0, 0], 245);
+    cam.yaw = 0.58; cam.pitch = 0.24;
+  });
+
+  // Pestañas
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.tab;
+      document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('active', p.id === `pane-${target}`));
+    });
+  });
+
+  // Controles de Esferas
+  document.querySelectorAll('#sphereStyleGroup .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.sphereStyle = Number(btn.dataset.style);
+      syncSphereStyleUI();
+    });
+  });
+
+  const bindRange = (id, valId, fmt, fn) => {
+    const el = document.getElementById(id);
+    const vl = document.getElementById(valId);
+    el.addEventListener('input', () => {
+      const v = Number(el.value);
+      vl.textContent = fmt(v);
+      fn(v);
+    });
+  };
+
+  bindRange('rngGlobalSize', 'valGlobalSize', (v) => `${v.toFixed(2)}×`, (v) => { state.globalSize = v; });
+  bindRange('rngHubScale',   'valHubScale',   (v) => `${v.toFixed(2)}×`, (v) => { state.hubScale = v; });
+  bindRange('rngIdleBright', 'valIdleBright', (v) => v.toFixed(2),       (v) => { state.idleBright = v; });
+  bindRange('rngColorInt',   'valColorInt',   (v) => `${v.toFixed(2)}×`, (v) => { state.colorInt = v; });
+  bindRange('rngOpacity',    'valOpacity',    (v) => v.toFixed(2),       (v) => { state.opacity = v; });
+  bindRange('rngCurvature',  'valCurvature',  (v) => v.toFixed(2),       (v) => { state.curvature = v; });
+  bindRange('rngHops',       'valHops',       (v) => v === 1 ? '1 salto' : '2 saltos', (v) => { state.focusHops = v; updateFocusMasks(); });
+  bindRange('rngSphereRad',  'valSphereRad',  (v) => `${v} u`,           (v) => { state.sphereRadius = v; updateFocusMasks(); });
+  bindRange('rngEdgeBudget', 'valEdgeBudget', (v) => `${Math.round(v * 100)}%`, (v) => { state.edgeBudget = v; });
+  bindRange('rngMinWeight',  'valMinWeight',  (v) => v.toFixed(2),       (v) => { state.minWeight = v; });
+  bindRange('rngDpr',        'valDpr',        (v) => `${v.toFixed(2)}×`, (v) => { state.baseDpr = v; resizeCanvas(false); });
+
+  document.querySelectorAll('#blendGroup .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.blendMode = btn.dataset.blend;
+      document.querySelectorAll('#blendGroup .seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+    });
+  });
+
+  document.querySelectorAll('#focusModeGroup .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.focusMode = btn.dataset.focus;
+      syncFocusButtons();
+      if (state.focusMode !== 'global' && state.selectedNode < 0) {
+        selectNode(dataset.hubIndices[0] ?? 0);
+      } else {
+        updateFocusMasks();
+      }
+    });
+  });
+
+  const bindToggle = (id, get, set) => {
+    const el = document.getElementById(id);
+    el.addEventListener('click', () => {
+      const next = !get();
+      set(next);
+      el.classList.toggle('on', next);
+    });
+  };
+  bindToggle('tglPulses', () => state.pulses, (v) => { state.pulses = v; });
+  bindToggle('tglLabels', () => state.showLabels, (v) => { state.showLabels = v; if (!v) labelCtx.clearRect(0, 0, viewW, viewH); });
+  bindToggle('tglLodDebug', () => state.lodDebug, (v) => { state.lodDebug = v; });
+
+  document.getElementById('btnAllFields').addEventListener('click', () => {
+    dataset.clusters.forEach((c) => { c.enabled = true; });
+    renderClusterList();
+  });
+  document.getElementById('btnOnlyHubsField').addEventListener('click', () => {
+    dataset.clusters.forEach((c) => { c.enabled = c.isFuture; });
+    renderClusterList();
+  });
+
+  document.querySelectorAll('#scaleGroup .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cnt = Number(btn.dataset.count);
+      document.querySelectorAll('#scaleGroup .seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      state.nodeCountTarget = cnt;
+      rebuildWorld();
+    });
+  });
+  document.getElementById('btnRegen').addEventListener('click', () => {
+    state.seed = (state.seed + 7919) >>> 0;
+    rebuildWorld();
+  });
+  document.getElementById('btnResim').addEventListener('click', () => { physics.reheat(true); updateSimBadge(); });
+  document.getElementById('btnRelax').addEventListener('click', () => { physics.reheat(false); updateSimBadge(); });
+
+  // Acciones tarjeta y menú contextual
+  document.getElementById('btnCloseCard').addEventListener('click', clearSelection);
+  document.getElementById('btnEnterNode').addEventListener('click', () => { if (state.selectedNode >= 0) enterNode(state.selectedNode); });
+  document.getElementById('btnPinNode').addEventListener('click', () => { if (state.selectedNode >= 0) togglePin(state.selectedNode); });
+  document.getElementById('btnOpenNote').addEventListener('click', () => { if (state.selectedNode >= 0) triggerOpenNote(state.selectedNode); });
+
+  document.getElementById('ctxEnter').addEventListener('click', () => { hideCtxMenu(); if (state.contextNode >= 0) enterNode(state.contextNode); });
+  document.getElementById('ctxPin').addEventListener('click', () => { hideCtxMenu(); if (state.contextNode >= 0) togglePin(state.contextNode); });
+  document.getElementById('ctxSphere').addEventListener('click', () => {
+    hideCtxMenu();
+    if (state.contextNode >= 0) {
+      state.focusMode = 'sphere';
+      syncFocusButtons();
+      selectNode(state.contextNode);
+    }
+  });
+  document.getElementById('ctxOpen').addEventListener('click', () => { hideCtxMenu(); if (state.contextNode >= 0) triggerOpenNote(state.contextNode); });
+
+  /* ============================================================================
+   * 11. CONSTRUCCIÓN DE ESCENA Y BUCLE DE RENDERIZADO
+   * ========================================================================== */
+  const clusterColorsFlat = new Float32Array(16 * 3);
+  const clusterBehaviorFlat = new Float32Array(16 * 4);
+
+  function rebuildWorld() {
+    clearSelection();
+    dataset = generateMixedCorpus(state.nodeCountTarget, state.seed);
+    physics = new LightAsymmetricPhysics(dataset);
+    uploadDatasetToGPU();
+    renderClusterList();
+    elNodeBadge.textContent = `${Math.round(state.nodeCountTarget / 1000)}K`;
+    updateSimBadge();
+  }
+
+  glCanvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    showToast('Contexto GPU suspendido — esperando restauración');
+  });
+  glCanvas.addEventListener('webglcontextrestored', () => {
+    initStaticVAOs();
+    uploadDatasetToGPU();
+    showToast('Contexto WebGL2 restaurado');
+  });
+
+  window.addEventListener('resize', () => resizeCanvas(false));
+  resizeCanvas(false);
+  rebuildWorld();
+
+  // Caché de ubicaciones de uniforms
+  const uEdge = {
+    vp: gl.getUniformLocation(progEdge, 'uViewProj'),
+    cam: gl.getUniformLocation(progEdge, 'uCamPos'),
+    time: gl.getUniformLocation(progEdge, 'uTime'),
+    curv: gl.getUniformLocation(progEdge, 'uCurvature'),
+    minW: gl.getUniformLocation(progEdge, 'uMinWeight'),
+    idle: gl.getUniformLocation(progEdge, 'uIdleBright'),
+    cInt: gl.getUniformLocation(progEdge, 'uColorInt'),
+    opac: gl.getUniformLocation(progEdge, 'uOpacity'),
+    puls: gl.getUniformLocation(progEdge, 'uPulses'),
+    cols: gl.getUniformLocation(progEdge, 'uClusterColor'),
+    beh:  gl.getUniformLocation(progEdge, 'uClusterBehavior'),
+  };
+  const uPts = {
+    vp: gl.getUniformLocation(progPts, 'uViewProj'),
+    cam: gl.getUniformLocation(progPts, 'uCamPos'),
+    time: gl.getUniformLocation(progPts, 'uTime'),
+    vh: gl.getUniformLocation(progPts, 'uViewportH'),
+    gSize: gl.getUniformLocation(progPts, 'uGlobalSize'),
+    hScale: gl.getUniformLocation(progPts, 'uHubScale'),
+    style: gl.getUniformLocation(progPts, 'uSphereStyle'),
+    cols: gl.getUniformLocation(progPts, 'uClusterColor'),
+    beh: gl.getUniformLocation(progPts, 'uClusterBehavior'),
+    matcap: gl.getUniformLocation(progPts, 'uMatCap'),
+    idle: gl.getUniformLocation(progPts, 'uIdleBright'),
+    cInt: gl.getUniformLocation(progPts, 'uColorInt'),
+    opac: gl.getUniformLocation(progPts, 'uOpacity'),
+    lodDbg: gl.getUniformLocation(progPts, 'uLodDebug'),
+  };
+  const uHub = {
+    view: gl.getUniformLocation(progHub, 'uView'),
+    proj: gl.getUniformLocation(progHub, 'uProj'),
+    cam: gl.getUniformLocation(progHub, 'uCamPos'),
+    time: gl.getUniformLocation(progHub, 'uTime'),
+    gSize: gl.getUniformLocation(progHub, 'uGlobalSize'),
+    hScale: gl.getUniformLocation(progHub, 'uHubScale'),
+    cols: gl.getUniformLocation(progHub, 'uClusterColor'),
+    beh: gl.getUniformLocation(progHub, 'uClusterBehavior'),
+    matcap: gl.getUniformLocation(progHub, 'uMatCap'),
+    style: gl.getUniformLocation(progHub, 'uSphereStyle'),
+    idle: gl.getUniformLocation(progHub, 'uIdleBright'),
+    cInt: gl.getUniformLocation(progHub, 'uColorInt'),
+    opac: gl.getUniformLocation(progHub, 'uOpacity'),
+    lodDbg: gl.getUniformLocation(progHub, 'uLodDebug'),
+  };
+  const uWire = {
+    vp: gl.getUniformLocation(progWire, 'uViewProj'),
+    center: gl.getUniformLocation(progWire, 'uCenter'),
+    rad: gl.getUniformLocation(progWire, 'uRadius'),
+  };
+
+  let fpsFrames = 0, fpsLast = performance.now();
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+
+    // FPS
+    fpsFrames++;
+    if (now - fpsLast >= 500) {
+      elFpsVal.textContent = String(Math.round((fpsFrames * 1000) / (now - fpsLast)));
+      fpsFrames = 0; fpsLast = now;
+      updateSimBadge();
+    }
+
+    // Física activa solo hasta enfriamiento (0% CPU en reposo)
+    if (physics && !physics.settled) {
+      if (physics.step(1.0)) syncDynamicPositionsToGPU();
+    }
+
+    // Animación Fly-to o inercia + WASD
+    if (cam.flyAnim) {
+      const t = Math.min(1, (now - cam.flyAnim.startT) / cam.flyAnim.dur);
+      const e = 1 - Math.pow(1 - t, 3);
+      for (let i = 0; i < 3; i++) {
+        cam.target[i] = cam.flyAnim.fromTarget[i] + (cam.flyAnim.toTarget[i] - cam.flyAnim.fromTarget[i]) * e;
+      }
+      cam.dist = cam.flyAnim.fromDist + (cam.flyAnim.toDist - cam.flyAnim.fromDist) * e;
+      cam.movingUntil = now + 120;
+      if (t >= 1) cam.flyAnim = null;
+    } else {
+      if (Math.abs(cam.velYaw) > 0.0001 || Math.abs(cam.velPitch) > 0.0001) {
+        cam.yaw += cam.velYaw;
+        cam.pitch = Math.max(-1.48, Math.min(1.48, cam.pitch + cam.velPitch));
+        cam.velYaw *= 0.90;
+        cam.velPitch *= 0.90;
+        cam.movingUntil = now + 120;
+      }
+      if (keysDown.size > 0) {
+        const step = Math.max(0.45, cam.dist * 0.018);
+        const fx = -cam.view[2], fy = -cam.view[6], fz = -cam.view[10];
+        const rx = cam.view[0],  ry = cam.view[4],  rz = cam.view[8];
+        if (keysDown.has('w')) { cam.target[0] += fx * step; cam.target[1] += fy * step; cam.target[2] += fz * step; }
+        if (keysDown.has('s')) { cam.target[0] -= fx * step; cam.target[1] -= fy * step; cam.target[2] -= fz * step; }
+        if (keysDown.has('d')) { cam.target[0] += rx * step; cam.target[1] += ry * step; cam.target[2] += rz * step; }
+        if (keysDown.has('a')) { cam.target[0] -= rx * step; cam.target[1] -= ry * step; cam.target[2] -= rz * step; }
+        if (keysDown.has('e')) cam.target[1] += step;
+        if (keysDown.has('q')) cam.target[1] -= step;
+        cam.movingUntil = now + 180;
+      }
+    }
+
+    const isMoving = now < cam.movingUntil;
+    resizeCanvas(isMoving);
+    updateCameraMatrices();
+
+    // Uniforms por FieldCluster en O(1)
+    for (let k = 0; k < dataset.clusters.length; k++) {
+      const c = dataset.clusters[k];
+      clusterColorsFlat[k * 3]     = c.colorRgb[0];
+      clusterColorsFlat[k * 3 + 1] = c.colorRgb[1];
+      clusterColorsFlat[k * 3 + 2] = c.colorRgb[2];
+      clusterBehaviorFlat[k * 4]   = c.enabled ? 1.0 : 0.0;
+      clusterBehaviorFlat[k * 4 + 1] = 1.0;
+    }
+
+    const timeSec = now * 0.001;
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.BLEND);
+
+    // --- DRAW CALL 1: Fibras Bézier instanciadas (presupuesto dinámico O(1)) ---
+    gl.depthMask(false);
+    if (state.blendMode === 'additive') {
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+    } else {
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    }
+    gl.useProgram(progEdge);
+    gl.uniformMatrix4fv(uEdge.vp, false, cam.vp);
+    gl.uniform3fv(uEdge.cam, cam.eye);
+    gl.uniform1f(uEdge.time, timeSec);
+    gl.uniform1f(uEdge.curv, state.curvature);
+    gl.uniform1f(uEdge.minW, state.minWeight);
+    gl.uniform1f(uEdge.idle, state.idleBright);
+    gl.uniform1f(uEdge.cInt, state.colorInt);
+    gl.uniform1f(uEdge.opac, state.opacity);
+    gl.uniform1f(uEdge.puls, state.pulses ? 1.0 : 0.0);
+    gl.uniform3fv(uEdge.cols, clusterColorsFlat);
+    gl.uniform4fv(uEdge.beh, clusterBehaviorFlat);
+
+    const activeEdges = Math.max(1, Math.floor(dataset.buffers.edgeCount * state.edgeBudget));
+    gl.bindVertexArray(vaoEdge);
+    gl.drawArraysInstanced(gl.LINE_STRIP, 0, 7, activeEdges);
+
+    // --- DRAW CALL 2: Nodos regulares (gl.POINTS con 3 capas LOD) ---
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, matcapTex);
+    if (state.sphereStyle === 1) {
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+    } else {
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    }
+    gl.useProgram(progPts);
+    gl.uniformMatrix4fv(uPts.vp, false, cam.vp);
+    gl.uniform3fv(uPts.cam, cam.eye);
+    gl.uniform1f(uPts.time, timeSec);
+    gl.uniform1f(uPts.vh, glCanvas.height);
+    gl.uniform1f(uPts.gSize, state.globalSize);
+    gl.uniform1f(uPts.hScale, state.hubScale);
+    gl.uniform1i(uPts.style, state.sphereStyle);
+    gl.uniform3fv(uPts.cols, clusterColorsFlat);
+    gl.uniform4fv(uPts.beh, clusterBehaviorFlat);
+    gl.uniform1i(uPts.matcap, 0);
+    gl.uniform1f(uPts.idle, state.idleBright);
+    gl.uniform1f(uPts.cInt, state.colorInt);
+    gl.uniform1f(uPts.opac, state.opacity);
+    gl.uniform1f(uPts.lodDbg, state.lodDebug ? 1.0 : 0.0);
+
+    gl.bindVertexArray(vaoPts);
+    gl.drawArrays(gl.POINTS, 0, dataset.buffers.nodeCount);
+
+    // --- DRAW CALL 3: Hubs con depthWrite (Opción B cristal oscuro / anillo / mate) ---
+    if (state.sphereStyle === 0 || state.sphereStyle === 3 || state.sphereStyle === 4) {
+      gl.depthMask(true);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(progHub);
+      gl.uniformMatrix4fv(uHub.view, false, cam.view);
+      gl.uniformMatrix4fv(uHub.proj, false, cam.proj);
+      gl.uniform3fv(uHub.cam, cam.eye);
+      gl.uniform1f(uHub.time, timeSec);
+      gl.uniform1f(uHub.gSize, state.globalSize);
+      gl.uniform1f(uHub.hScale, state.hubScale);
+      gl.uniform3fv(uHub.cols, clusterColorsFlat);
+      gl.uniform4fv(uHub.beh, clusterBehaviorFlat);
+      gl.uniform1i(uHub.matcap, 0);
+      gl.uniform1i(uHub.style, state.sphereStyle);
+      gl.uniform1f(uHub.idle, state.idleBright);
+      gl.uniform1f(uHub.cInt, state.colorInt);
+      gl.uniform1f(uHub.opac, state.opacity);
+      gl.uniform1f(uHub.lodDbg, state.lodDebug ? 1.0 : 0.0);
+
+      gl.bindVertexArray(vaoHub);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, dataset.hubIndices.length);
+    }
+
+    // --- DRAW CALL 4 (opcional): Guía Wireframe de Esfera de Enfoque ---
+    if (state.focusMode === 'sphere' && state.selectedNode >= 0) {
+      gl.depthMask(false);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+      gl.useProgram(progWire);
+      gl.uniformMatrix4fv(uWire.vp, false, cam.vp);
+      const p = dataset.buffers.nodePositions;
+      const i3 = state.selectedNode * 3;
+      gl.uniform3f(uWire.center, p[i3], p[i3 + 1], p[i3 + 2]);
+      gl.uniform1f(uWire.rad, state.sphereRadius);
+      gl.bindVertexArray(vaoWire);
+      gl.drawArrays(gl.LINES, 0, wireVertCount);
+    }
+
+    gl.depthMask(true);
+    drawLabels2D(now);
+  }
+
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

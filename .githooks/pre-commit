@@ -1,0 +1,2 @@
+#!/bin/sh
+node tools/vault-pipeline/privacy-scanner.mjs --git-staged

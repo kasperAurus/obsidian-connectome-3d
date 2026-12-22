@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://connectome3d.local/schemas/source_chat.v1.json",
+  "title": "Clase source_chat (90_Fuentes/gpt/YYYY/MM/) — YAML plano v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "uid", "class", "title", "aliases", "created", "updated",
+    "status", "confidence", "domain", "tags", "tag_candidates",
+    "parent", "concepts", "entities", "project", "related", "continues", "contradicts",
+    "source_platform", "source_id", "source_sha256", "human_edited", "word_count"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "uid": { "type": "string", "pattern": "^gpt_[0-9]{4}_[0-9]{2}_[0-9]{2}_[a-z0-9]+(_p[0-9]+)?$" },
+    "class": { "const": "source_chat" },
+    "title": { "type": "string", "minLength": 1 },
+    "aliases": { "type": "array", "items": { "type": "string" } },
+    "created": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "updated": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "status": { "enum": ["inbox", "curated", "evergreen", "archived"] },
+    "confidence": { "enum": ["high", "medium", "low"] },
+    "domain": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+    "tags": { "type": "array", "maxItems": 5, "items": { "type": "string", "pattern": "^(dom|sub|fmt|rev)/[a-z0-9_]+$" } },
+    "tag_candidates": { "type": "array", "items": { "type": "string" } },
+    "parent": { "type": "array", "items": { "type": "string", "pattern": "^\\[\\[.+\\]\\]$" } },
+    "concepts": { "type": "array", "items": { "type": "string", "pattern": "^\\[\\[.+\\]\\]$" } },
+    "entities": { "type": "array", "items": { "type": "string", "pattern": "^\\[\\[.+\\]\\]$" } },
+    "project": { "type": "array", "items": { "type": "string", "pattern": "^\\[\\[.+\\]\\]$" } },
+    "related": { "type": "array", "items": { "type": "string", "pattern": "^\\[\\[.+\\]\\]$" } },
+    "continues": { "type": "array", "items": { "type": "string", "pattern": "^\\[\\[.+\\]\\]$" } },
+    "contradicts": { "type": "array", "items": { "type": "string", "pattern": "^\\[\\[.+\\]\\]$" } },
+    "source_platform": { "const": "chatgpt" },
+    "source_id": { "type": "string", "minLength": 1 },
+    "source_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "human_edited": { "type": "boolean" },
+    "word_count": { "type": "integer", "minimum": 0 },
+    "message_count": { "type": "integer", "minimum": 0 },
+    "triage_level": { "enum": [1, 2] }
+  }
+}

@@ -1,0 +1,100 @@
+export * from './types';
+export {
+  allocateSimulationBuffers,
+  hexToRgbNormalized,
+  rgbNormalizedToHex,
+} from './buffers';
+export { ConnectomeEngine } from './engine';
+
+// Álgebra matricial 4x4 (Zero-GC)
+export {
+  mat4Create,
+  mat4Perspective,
+  mat4LookAt,
+  mat4Multiply,
+  projectWorldToScreen,
+} from './math/mat4';
+
+// Motor topológico v5 (Leiden + OKLCH + LinLog + Barnes-Hut 3D + HEB + Auditoría + Worker Driver)
+export type {
+  WorkerInboundMsg,
+  WorkerOutboundMsg,
+  WorkerFactory,
+} from './simulation/protocol';
+export {
+  DEFAULT_WEIGHT_PARAMS,
+  computeCompositeEdgeWeight,
+  sparsifyCompositeEdges,
+  buildCsrAndMasses,
+  computeBridgeScores,
+  type CompositeWeightParams,
+  type RawPairSignal,
+  type SparsifiedEdge,
+  type RealAndFullCsr,
+} from './simulation/weights';
+export {
+  createDeterministicRng,
+  runLeidenSingleLevel,
+  runHierarchicalLeiden,
+  type LeidenLevelResult,
+  type HierarchicalLeidenResult,
+} from './simulation/leiden';
+export { oklchToSrgb, computeOklchPalette } from './simulation/oklch';
+export { FlatOctreePool } from './simulation/octree';
+export {
+  updateClusterCentroids,
+  computeHierarchicalEdgeBundling,
+  type CentroidUpdateResult,
+} from './simulation/heb';
+export {
+  stepLinLogPhysics,
+  type LinLogSimulationState,
+  type StepPhysicsResult,
+} from './simulation/linlog';
+export { runTopologicalAudit, type AuditInput } from './simulation/audit';
+export {
+  BarnesHutWorkerDriver,
+  type BarnesHutDriverCallbacks,
+  type BarnesHutDriverOptions,
+} from './simulation/driver';
+export {
+  FallbackMainThreadDriver,
+  type FallbackDriverOptions,
+} from './simulation/fallback-driver';
+
+// Renderer WebGL2 + MatCap + Shaders + Etiquetas 2D
+export { buildMatCapAtlasCanvas, renderMatCapPreview } from './renderer/matcap';
+export {
+  EDGE_BEZIER_VERTS,
+  EDGE_VERTEX_SHADER,
+  EDGE_FRAGMENT_SHADER,
+  POINTS_VERTEX_SHADER,
+  POINTS_FRAGMENT_SHADER,
+  HUB_VERTEX_SHADER,
+  HUB_FRAGMENT_SHADER,
+  WIRE_VERTEX_SHADER,
+  WIRE_FRAGMENT_SHADER,
+} from './renderer/shaders';
+export { WebGL2RendererBackend } from './renderer/webgl2-backend';
+export {
+  SemanticLabelOverlay,
+  type SemanticZoomTier,
+} from './renderer/labels2d';
+
+// Interacción: cámara interna, picking, pathfinder CSR, lentes, ROI, búsqueda y migas de pan
+export {
+  InternalOrbitController,
+  type OrbitControllerCallbacks,
+  type OrbitControllerOptions,
+} from './interaction/camera';
+export { pickNodeAtScreen } from './interaction/picking';
+export {
+  ensureDatasetCsr,
+  findShortestPathCSR,
+  getNodeConnections,
+} from './interaction/pathfinder';
+export {
+  computeFocusAndLensMasks,
+  searchNodes,
+  BreadcrumbTrail,
+} from './interaction/lenses';

@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Connectome 3D — Sandbox Unificado v4 + v5</title>
+</head>
+<body>
+  <div id="viewport"></div>
+
+  <!-- Barra superior compacta -->
+  <header class="topbar">
+    <div class="hud-group">
+      <div class="hud-pill">
+        <span class="brand-title">Connectome 3D</span>
+      </div>
+      <div class="hud-pill hud-status">
+        <span class="phys-dot running" id="phys-dot"></span>
+        <span><span id="phys-label">Simulando</span> · <strong class="fps-val" id="stat-fps">--</strong> fps · <span id="stat-nodes">--</span></span>
+      </div>
+    </div>
+
+    <div class="hud-group">
+      <button class="hud-btn" id="btn-search" title="Buscar nota (/ o Ctrl+K)">🔍<span class="hide-xs"> Buscar</span></button>
+      <button class="hud-btn" id="btn-quick-lens" title="Cambiar lente analítica">
+        <span id="quick-lens-label">Temas</span>
+      </button>
+      <button class="hud-btn" id="btn-quick-sphere" title="Cambiar estilo de esfera">
+        <span class="sphere-dot-icon" id="quick-sphere-dot"></span>
+        <span id="quick-sphere-label">Vidrio</span>
+      </button>
+      <button class="hud-btn" id="btn-quick-inject" title="Inyectar +50 notas (Evolución Incremental)">+50<span class="hide-xs"> notas</span></button>
+      <button class="hud-btn icon-only" id="btn-reset" title="Vista global">↺</button>
+      <button class="hud-btn" id="btn-panel" title="Controles">⚙<span class="hide-xs"> Controles</span></button>
+    </div>
+  </header>
+
+  <!-- Barras secundarias: Migas de pan y Pathfinder A -> B -->
+  <div class="sub-bars">
+    <div class="crumb-bar" id="trail-bar"></div>
+    <div class="crumb-bar" id="path-bar"></div>
+  </div>
+
+  <!-- Barra inferior izquierda: Auditoría + Leyenda cromática -->
+  <div class="bottom-left">
+    <button class="audit-mini" id="audit-mini" title="Abrir pestaña Física y Auditoría">
+      <span class="am-item"><span class="am-dot" id="am-dot-q"></span>Q <strong id="am-val-q">--</strong></span>
+      <span class="am-item"><span class="am-dot" id="am-dot-rho"></span>ρ <strong id="am-val-rho">--</strong></span>
+      <span class="am-item"><span class="am-dot" id="am-dot-r10"></span>R@10 <strong id="am-val-r10">--</strong></span>
+      <span class="am-item"><span class="am-dot" id="am-dot-hsep"></span>H <strong id="am-val-hsep">--</strong></span>
+    </button>
+    <div class="legend-bar" id="legend-bar">
+      <span>Lente: Temas</span>
+      <span class="grad-chip" style="background:linear-gradient(90deg,#38bdf8,#a855f7,#f43f5e,#34d399,#facc15)"></span>
+      <span>OKLCH emergente</span>
+    </div>
+  </div>
+
+  <!-- Tarjeta flotante de inspección de neurona -->
+  <section class="node-card" id="node-card" aria-live="polite">
+    <div class="nc-head">
+      <div class="nc-title"><span class="dot" id="nc-dot"></span><span id="nc-title">Nota</span></div>
+      <button class="nc-close" id="nc-close" title="Cerrar foco">✕</button>
+    </div>
+    <div class="nc-sub">
+      <span id="nc-cluster">Campo Leiden</span>
+      <span>·</span>
+      <span id="nc-type">Nota</span>
+    </div>
+    <div class="nc-stats">
+      <div class="nc-stat"><span>Masa</span><strong id="nc-mass">1.0</strong></div>
+      <div class="nc-stat"><span>Grado</span><strong id="nc-deg">0</strong></div>
+      <div class="nc-stat"><span>Puente</span><strong id="nc-bridge">0%</strong></div>
+      <div class="nc-stat"><span>Temp</span><strong id="nc-temp">0.00</strong></div>
+    </div>
+    <div class="nc-actions">
+      <button class="nc-btn primary" id="nc-btn-enter">Entrar</button>
+      <button class="nc-btn" id="nc-btn-path">Ruta A→B</button>
+      <button class="nc-btn" id="nc-btn-pin">Anclar</button>
+    </div>
+    <div class="conn-list" id="conn-list"></div>
+  </section>
+
+  <!-- Panel lateral / Bottom sheet (COLAPSADO al iniciar) -->
+  <aside class="control-panel collapsed" id="control-panel" aria-label="Controles Connectome">
+    <div class="sheet-handle" id="sheet-handle" title="Ocultar controles"><div class="sheet-handle-bar"></div></div>
+
+    <nav class="panel-tabs" role="tablist">
+      <button class="tab-btn active" data-tab="lentes" role="tab">Lentes</button>
+      <button class="tab-btn" data-tab="fisica" role="tab">Motor</button>
+      <button class="tab-btn" data-tab="esferas" role="tab">Esferas</button>
+      <button class="tab-btn" data-tab="red" role="tab">Red</button>
+    </nav>
+
+    <div class="panel-body">
+      <!-- PESTAÑA 1: LENTES, ROI Y CAMPOS EMERGENTES -->
+      <div class="tab-pane active" id="tab-lentes">
+        <div class="group-block">
+          <h3 class="group-title">Lente analítica (GPU)</h3>
+          <div class="seg-grid-4">
+            <button class="seg-btn active" data-lens="topics">Temas</button>
+            <button class="seg-btn" data-lens="recency">Recencia</button>
+            <button class="seg-btn" data-lens="bridges">Puentes</button>
+            <button class="seg-btn" data-lens="density">Densidad</button>
+          </div>
+        </div>
+
+        <div class="group-block">
+          <h3 class="group-title">Modo de foco y filtros estructurales</h3>
+          <div class="seg-grid-3" style="margin-bottom:7px;">
+            <button class="seg-btn active" data-focus="global">Global</button>
+            <button class="seg-btn" data-focus="neighborhood">Vecindario</button>
+            <button class="seg-btn" data-focus="sphere">Esfera 3D</button>
+          </div>
+          <div class="toggle-grid">
+            <button class="toggle-btn" id="tgl-hops"><span>Saltos: 1</span><span class="ind"></span></button>
+            <button class="toggle-btn" id="tgl-radar"><span>Radar [[?]]</span><span class="ind"></span></button>
+            <button class="toggle-btn full" id="tgl-roi"><span>Filtro ROI de puentes (2+ campos)</span><span class="ind"></span></button>
+          </div>
+          <div class="diag-box" id="roi-diag"></div>
+        </div>
+
+        <div class="group-block">
+          <h3 class="group-title">
+            <span>Comunidades Leiden (OKLCH)</span>
+            <button class="link-btn" id="btn-clusters-all">Mostrar todos</button>
+          </h3>
+          <div class="cluster-chips" id="cluster-chips"></div>
+        </div>
+
+        <div class="group-block">
+          <h3 class="group-title">Cargar grafo JSON (o arrastra archivo)</h3>
+          <input type="file" id="json-file-input" accept=".json,application/json" style="display:none;" />
+          <button class="action-btn" id="btn-load-json" style="width:100%;">Importar archivo .json…</button>
+        </div>
+      </div>
+
+      <!-- PESTAÑA 2: MOTOR TOPOLÓGICO v5 Y AUDITORÍA -->
+      <div class="tab-pane" id="tab-fisica">
+        <div class="group-block">
+          <h3 class="group-title">Escala del corpus (nube caótica inicial)</h3>
+          <div class="seg-grid-3" style="margin-bottom:7px;">
+            <button class="seg-btn" data-scale="2000">2K</button>
+            <button class="seg-btn active" data-scale="5000">5K</button>
+            <button class="seg-btn" data-scale="10000">10K</button>
+          </div>
+          <div class="seg-grid-2" style="margin-bottom:6px;">
+            <button class="action-btn" id="btn-chaos">Re-simular caos</button>
+            <button class="action-btn primary" id="btn-inject">+50 notas (Inc.)</button>
+          </div>
+          <div class="seg-grid-2">
+            <button class="action-btn" id="btn-relax">Relajar +</button>
+            <button class="action-btn" id="btn-audit">Auditar ahora</button>
+          </div>
+        </div>
+
+        <div class="group-block">
+          <h3 class="group-title">Parámetros LinLog + Barnes-Hut 3D</h3>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Atracción LinLog (k_a)</span><span class="slider-val" id="val-ka">1.00</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-ka" min="0.20" max="2.50" step="0.05" value="1.00" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Repulsión Barnes-Hut (k_r)</span><span class="slider-val" id="val-kr">22.0</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-kr" min="4.0" max="60.0" step="1.0" value="22.0" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Resolución Leiden (γ₁)</span><span class="slider-val" id="val-gamma1">0.75</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-gamma1" min="0.35" max="1.60" step="0.05" value="0.75" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Precisión Octree (θ)</span><span class="slider-val" id="val-theta">0.75</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-theta" min="0.45" max="1.35" step="0.05" value="0.75" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Sesgo de campo (k_tax)</span><span class="slider-val" id="val-ktax">0.000</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-ktax" min="0.000" max="0.030" step="0.002" value="0.000" /></div>
+          </div>
+        </div>
+
+        <div class="group-block">
+          <h3 class="group-title">
+            <span>Auditoría Topológica</span>
+            <span id="audit-ms" style="font-family:var(--font-mono);color:var(--text-secondary);">-- ms</span>
+          </h3>
+          <div class="audit-grid">
+            <div class="audit-box">
+              <div class="ab-top"><span>Modularidad Q</span><span class="am-dot" id="ab-dot-q"></span></div>
+              <div class="ab-val" id="ab-val-q">--</div>
+              <div class="ab-desc">Obj. ≥ 0.40 · Comunidades L1</div>
+            </div>
+            <div class="audit-box">
+              <div class="ab-top"><span>Spearman ρ</span><span class="am-dot" id="ab-dot-rho"></span></div>
+              <div class="ab-val" id="ab-val-rho">--</div>
+              <div class="ab-desc">Obj. ≥ 0.55 · Fidelidad global</div>
+            </div>
+            <div class="audit-box">
+              <div class="ab-top"><span>Recall@10</span><span class="am-dot" id="ab-dot-r10"></span></div>
+              <div class="ab-val" id="ab-val-r10">--</div>
+              <div class="ab-desc">Obj. ≥ 0.50 · Vecindario 3D</div>
+            </div>
+            <div class="audit-box">
+              <div class="ab-top"><span>Sep. Hubs H</span><span class="am-dot" id="ab-dot-hsep"></span></div>
+              <div class="ab-val" id="ab-val-hsep">--</div>
+              <div class="ab-desc">Obj. ≥ 0.18 · Anti-hairball</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PESTAÑA 3: ESFERAS -->
+      <div class="tab-pane" id="tab-esferas">
+        <div class="group-block">
+          <h3 class="group-title">Estilo de esfera (GPU)</h3>
+          <div class="seg-grid-5" style="margin-bottom:9px;">
+            <button class="seg-btn active" data-sphere="0">Vidrio</button>
+            <button class="seg-btn" data-sphere="1">Luz</button>
+            <button class="seg-btn" data-sphere="2">Blanco</button>
+            <button class="seg-btn" data-sphere="3">Anillo</button>
+            <button class="seg-btn" data-sphere="4">Mate</button>
+          </div>
+          <div class="matcap-row">
+            <canvas id="matcap-preview" width="64" height="64"></canvas>
+            <div class="matcap-meta">
+              <strong style="color:var(--text-primary);">Atlas MatCap 2×2 (256px)</strong><br />
+              Hubs oscuros, somas, puentes y anillos <code>[[?]]</code>.
+            </div>
+          </div>
+        </div>
+
+        <div class="group-block">
+          <h3 class="group-title">Tamaño y etiquetas</h3>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Tamaño global</span><span class="slider-val" id="val-node-scale">1.00×</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-node-scale" min="0.35" max="2.20" step="0.05" value="1.00" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Escala de hubs</span><span class="slider-val" id="val-hub-scale">1.00×</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-hub-scale" min="0.50" max="1.80" step="0.05" value="1.00" /></div>
+          </div>
+          <div class="toggle-grid" style="margin-top:8px;">
+            <button class="toggle-btn active" id="tgl-labels"><span>Etiquetas</span><span class="ind"></span></button>
+            <button class="toggle-btn" id="tgl-lod"><span>Debug LOD</span><span class="ind"></span></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- PESTAÑA 4: RED -->
+      <div class="tab-pane" id="tab-red">
+        <div class="group-block">
+          <h3 class="group-title">Calibración lumínica (sin quemado)</h3>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Brillo en reposo</span><span class="slider-val" id="val-brightness">0.33</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-brightness" min="0.15" max="1.00" step="0.01" value="0.33" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Intensidad de color</span><span class="slider-val" id="val-saturation">1.35×</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-saturation" min="0.80" max="1.80" step="0.05" value="1.35" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Opacidad de red</span><span class="slider-val" id="val-opacity">0.86</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-opacity" min="0.30" max="1.00" step="0.02" value="0.86" /></div>
+          </div>
+          <div class="seg-grid-2" style="margin-top:6px;">
+            <button class="seg-btn active" data-blend="chromatic">Cromática</button>
+            <button class="seg-btn" data-blend="additive">Aditiva</button>
+          </div>
+        </div>
+
+        <div class="group-block">
+          <h3 class="group-title">Fibras HEB, Niebla y Presupuesto</h3>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Curvatura HEB</span><span class="slider-val" id="val-curv">0.68</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-curv" min="0.00" max="1.20" step="0.04" value="0.68" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Niebla de profundidad 3D</span><span class="slider-val" id="val-fog">0.32</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-fog" min="0.00" max="0.90" step="0.02" value="0.32" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Presupuesto de fibras</span><span class="slider-val" id="val-budget">72%</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-budget" min="20" max="100" step="4" value="72" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Umbral fuerza w_ij</span><span class="slider-val" id="val-min-weight">0.12</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-min-weight" min="0.00" max="0.90" step="0.01" value="0.12" /></div>
+          </div>
+          <div class="toggle-grid" style="margin-top:6px;">
+            <button class="toggle-btn active" id="tgl-breath"><span>Respiración</span><span class="ind"></span></button>
+            <button class="toggle-btn active" id="tgl-pulses"><span>Pulsos</span><span class="ind"></span></button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Modal Buscador Instantáneo -->
+  <div class="search-modal" id="search-modal">
+    <div class="search-box">
+      <input class="search-input" id="search-input" type="text" placeholder="Buscar nota, tag o dominio… (Enter para volar)" autocomplete="off" />
+      <div class="search-results" id="search-results"></div>
+    </div>
+  </div>
+
+  <!-- Overlay Drag & Drop JSON -->
+  <div class="drop-overlay" id="drop-overlay">
+    <strong style="font-size:15px;color:#e0f2fe;">Suelta un archivo .json aquí</strong>
+    <span style="color:#94a3b8;">Formato compatible: { nodes: [...], edges | links: [...] }</span>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

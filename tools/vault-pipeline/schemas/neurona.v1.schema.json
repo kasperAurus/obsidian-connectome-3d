@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://connectome3d.local/schemas/neurona.v1.schema.json",
+  "title": "Neurona v1 — Contrato Canónico de Ingesta (Obsidian Connectome 3D)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "source",
+    "sha256",
+    "title",
+    "slug",
+    "kind",
+    "clase",
+    "tags",
+    "keywords",
+    "relations",
+    "futureConcepts",
+    "metrics",
+    "privacy",
+    "summary"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "neurona.v1"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Identificador estable de origen (source_id)"
+    },
+    "source": {
+      "type": "string",
+      "enum": ["chatgpt-export", "obsidian-md", "batch-api", "manual"]
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "slug": {
+      "type": "string",
+      "minLength": 1
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["conversacion", "moc-clase", "concepto-hub", "nota"]
+    },
+    "clase": {
+      "type": "string",
+      "minLength": 1
+    },
+    "secondaryClase": {
+      "type": ["string", "null"]
+    },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "keywords": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["term", "score"],
+        "properties": {
+          "term": { "type": "string" },
+          "score": { "type": "number", "minimum": 0 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "relations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["targetId", "targetTitle", "type", "weight"],
+        "properties": {
+          "targetId": { "type": "string" },
+          "targetTitle": { "type": "string" },
+          "type": {
+            "type": "string",
+            "enum": ["continua", "fuente-de", "contradice", "mismo-proyecto", "relacionado"]
+          },
+          "weight": { "type": "number", "minimum": 0, "maximum": 1 },
+          "sharedTerms": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "futureConcepts": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "metrics": {
+      "type": "object",
+      "required": ["messageCount", "userMessages", "assistantMessages", "wordCount", "codeBlockCount", "infoDensity", "createTime", "updateTime"],
+      "properties": {
+        "messageCount": { "type": "integer", "minimum": 0 },
+        "userMessages": { "type": "integer", "minimum": 0 },
+        "assistantMessages": { "type": "integer", "minimum": 0 },
+        "wordCount": { "type": "integer", "minimum": 0 },
+        "codeBlockCount": { "type": "integer", "minimum": 0 },
+        "infoDensity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "createTime": { "type": "integer", "minimum": 0 },
+        "updateTime": { "type": "integer", "minimum": 0 },
+        "modelSlug": { "type": ["string", "null"] },
+        "isStarred": { "type": "boolean" },
+        "isArchived": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "privacy": {
+      "type": "object",
+      "required": ["hasFindings", "counts", "redactedSecrets"],
+      "properties": {
+        "hasFindings": { "type": "boolean" },
+        "counts": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        },
+        "redactedSecrets": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "summary": {
+      "type": "object",
+      "required": ["excerpt", "batchStatus"],
+      "properties": {
+        "excerpt": { "type": "string" },
+        "batchStatus": {
+          "type": "string",
+          "enum": ["local-only", "pending-batch", "enriched"]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

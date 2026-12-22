@@ -1,0 +1,48 @@
+name: Release Obsidian Plugin (BRAT)
+
+on:
+  push:
+    tags:
+      - '*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck and build plugin
+        run: |
+          npm run typecheck
+          npm run build:plugin
+
+      - name: Verify BRAT release assets
+        run: |
+          cp apps/obsidian-plugin/main.js ./main.js
+          cp apps/obsidian-plugin/styles.css ./styles.css
+          cp apps/obsidian-plugin/manifest.json ./manifest.json
+          ls -la main.js manifest.json styles.css
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            main.js
+            manifest.json
+            styles.css
+          generate_release_notes: true

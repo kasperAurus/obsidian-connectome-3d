@@ -1,0 +1,3318 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Connectome 3D v5 — Laboratorio Matemático (Etapa 1)</title>
+  <style>
+    :root {
+      --bg-void: #000000;
+      --glass-bg: rgba(10, 13, 20, 0.78);
+      --glass-bg-strong: rgba(10, 13, 20, 0.94);
+      --glass-border: rgba(255, 255, 255, 0.11);
+      --glass-border-hover: rgba(255, 255, 255, 0.24);
+      --text-primary: #F1F5F9;
+      --text-secondary: #94A3B8;
+      --text-muted: #64748B;
+      --accent: #38BDF8;
+      --accent-soft: rgba(56, 189, 248, 0.16);
+      --good: #34D399;
+      --mid: #FBBF24;
+      --low: #F87171;
+      --radius-lg: 16px;
+      --radius-md: 11px;
+      --radius-sm: 8px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+      --safe-left: env(safe-area-inset-left, 0px);
+      --safe-right: env(safe-area-inset-right, 0px);
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100dvh; overflow: hidden;
+      background: var(--bg-void); color: var(--text-primary);
+      font-family: var(--font-sans); font-size: clamp(11.5px, 1.1vw, 13px);
+      line-height: 1.35; user-select: none; -webkit-user-select: none; overscroll-behavior: none;
+    }
+
+    #viewport { position: fixed; inset: 0; width: 100%; height: 100dvh; background: #000; overflow: hidden; }
+    #gl-canvas, #label-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    #gl-canvas { touch-action: none; cursor: grab; z-index: 1; }
+    #gl-canvas:active { cursor: grabbing; }
+    #label-canvas { pointer-events: none; z-index: 2; }
+
+    /* Barra superior compacta en una sola línea */
+    .topbar {
+      position: fixed;
+      top: calc(8px + var(--safe-top)); left: calc(8px + var(--safe-left)); right: calc(8px + var(--safe-right));
+      z-index: 30; display: flex; align-items: center; justify-content: space-between; gap: 5px; pointer-events: none;
+    }
+    .hud-group { pointer-events: auto; display: flex; align-items: center; gap: 5px; min-width: 0; }
+    .hud-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: var(--glass-bg); backdrop-filter: blur(12px) saturate(135%); -webkit-backdrop-filter: blur(12px) saturate(135%);
+      border: 1px solid var(--glass-border); border-radius: 999px; padding: 0 10px; height: 33px;
+      box-shadow: 0 8px 22px rgba(0,0,0,0.62); white-space: nowrap; flex-shrink: 0;
+    }
+    .brand-title { font-weight: 700; font-size: clamp(11px, 2.5vw, 12px); letter-spacing: -0.01em; color: var(--text-primary); }
+    .hud-status { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: clamp(10px, 2.4vw, 11px); color: var(--text-secondary); }
+    .fps-val { font-weight: 700; color: var(--good); }
+    .fps-val.mid { color: var(--mid); }
+    .fps-val.low { color: var(--low); }
+    .phys-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--good); box-shadow: 0 0 6px var(--good); flex-shrink: 0; }
+    .phys-dot.running { background: var(--mid); box-shadow: 0 0 8px var(--mid); }
+
+    .hud-btn {
+      appearance: none; border: 1px solid var(--glass-border); background: var(--glass-bg);
+      backdrop-filter: blur(12px) saturate(135%); -webkit-backdrop-filter: blur(12px) saturate(135%);
+      color: var(--text-primary); border-radius: 999px; height: 33px; min-width: 33px; padding: 0 10px;
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      font-family: var(--font-sans); font-size: clamp(10.5px, 2.4vw, 11.5px); font-weight: 500;
+      cursor: pointer; box-shadow: 0 8px 22px rgba(0,0,0,0.58);
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease; white-space: nowrap; flex-shrink: 0;
+    }
+    .hud-btn:hover { border-color: var(--glass-border-hover); background: rgba(18,24,36,0.92); }
+    .hud-btn:active { transform: scale(0.95); }
+    .hud-btn.active { background: var(--accent-soft); border-color: rgba(56,189,248,0.52); color: #e0f2fe; }
+    .hud-btn.icon-only { padding: 0; width: 33px; font-size: 13.5px; }
+    .sphere-dot-icon { width: 8px; height: 8px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #e0f2fe 0%, #38bdf8 65%, #0369a1 100%); flex-shrink: 0; }
+
+    /* Mini-tarjeta discreta de Auditoría Topológica (esquina inferior izquierda) */
+    .audit-mini {
+      position: fixed;
+      left: calc(10px + var(--safe-left)); bottom: calc(10px + var(--safe-bottom));
+      z-index: 20; display: flex; align-items: center; gap: 9px;
+      background: var(--glass-bg); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--glass-border); border-radius: 999px; padding: 5px 11px;
+      font-family: var(--font-mono); font-size: 10.5px; color: var(--text-secondary);
+      cursor: pointer; box-shadow: 0 10px 26px rgba(0,0,0,0.7); transition: border-color 0.15s ease;
+    }
+    .audit-mini:hover { border-color: var(--glass-border-hover); color: var(--text-primary); }
+    .am-item { display: inline-flex; align-items: center; gap: 4px; }
+    .am-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); }
+    .am-dot.good { background: var(--good); box-shadow: 0 0 5px var(--good); }
+    .am-dot.mid { background: var(--mid); box-shadow: 0 0 5px var(--mid); }
+    .am-dot.low { background: var(--low); box-shadow: 0 0 5px var(--low); }
+
+    /* Panel de controles adaptativo (COLAPSADO al iniciar) */
+    .control-panel {
+      position: fixed;
+      top: calc(50px + var(--safe-top)); right: calc(8px + var(--safe-right));
+      width: 315px; max-height: calc(100dvh - 68px - var(--safe-top) - var(--safe-bottom));
+      z-index: 28; background: var(--glass-bg);
+      backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%);
+      border: 1px solid var(--glass-border); border-radius: var(--radius-lg);
+      box-shadow: 0 20px 54px rgba(0,0,0,0.8);
+      display: flex; flex-direction: column; overflow: hidden;
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+    }
+    .control-panel.collapsed { transform: translateX(calc(100% + 24px)); opacity: 0; pointer-events: none; }
+    .sheet-handle { display: none; width: 100%; padding: 9px 0 4px; justify-content: center; cursor: pointer; flex-shrink: 0; }
+    .sheet-handle-bar { width: 38px; height: 4px; border-radius: 999px; background: rgba(255,255,255,0.24); }
+
+    .panel-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 8px 10px 6px; border-bottom: 1px solid rgba(255,255,255,0.08); flex-shrink: 0; }
+    .tab-btn {
+      appearance: none; border: 1px solid transparent; background: transparent; color: var(--text-secondary);
+      border-radius: var(--radius-sm); padding: 6px 4px; font-size: clamp(10.5px, 2.6vw, 11.5px); font-weight: 600; cursor: pointer;
+    }
+    .tab-btn.active { background: var(--accent-soft); border-color: rgba(56,189,248,0.45); color: #e0f2fe; }
+
+    .panel-body { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 11px 12px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.16) transparent; -webkit-overflow-scrolling: touch; }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+
+    .group-title { font-size: 10px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); margin: 0 0 7px 0; display: flex; align-items: center; justify-content: space-between; }
+    .group-block { padding-bottom: 11px; margin-bottom: 11px; border-bottom: 1px solid rgba(255,255,255,0.07); }
+    .group-block:last-child { padding-bottom: 2px; margin-bottom: 0; border-bottom: none; }
+
+    .seg-grid-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+    .seg-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+    .seg-grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+
+    .seg-btn, .action-btn {
+      appearance: none; border: 1px solid var(--glass-border); background: rgba(255,255,255,0.04);
+      color: var(--text-secondary); border-radius: var(--radius-sm); padding: 6px 5px;
+      font-size: 10.5px; font-weight: 500; cursor: pointer; text-align: center;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .action-btn { color: var(--text-primary); }
+    .action-btn.primary { background: rgba(56,189,248,0.16); border-color: rgba(56,189,248,0.48); color: #e0f2fe; }
+    .seg-btn:hover, .action-btn:hover { border-color: var(--glass-border-hover); color: var(--text-primary); background: rgba(255,255,255,0.08); }
+    .seg-btn.active { background: var(--accent-soft); border-color: rgba(56,189,248,0.55); color: #e0f2fe; }
+
+    .slider-row { margin-bottom: 9px; }
+    .slider-row:last-child { margin-bottom: 0; }
+    .slider-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 3px; }
+    .slider-label { font-size: 11px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .slider-val { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 10.5px; font-weight: 600; color: var(--text-primary); }
+    .slider-wrap { display: flex; align-items: center; height: 22px; }
+    input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 4px; border-radius: 999px; background: rgba(255,255,255,0.16); outline: none; cursor: pointer; margin: 0; }
+    input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 17px; height: 17px; border-radius: 50%; background: #e0f2fe; border: 2px solid #38bdf8; box-shadow: 0 0 8px rgba(56,189,248,0.5); }
+    input[type="range"]::-moz-range-thumb { width: 17px; height: 17px; border-radius: 50%; background: #e0f2fe; border: 2px solid #38bdf8; }
+
+    .toggle-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+    .toggle-btn {
+      appearance: none; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      border: 1px solid var(--glass-border); background: rgba(255,255,255,0.03); color: var(--text-secondary);
+      border-radius: var(--radius-sm); padding: 6px 8px; font-size: 10.5px; cursor: pointer; text-align: left;
+    }
+    .toggle-btn.full { grid-column: 1 / -1; }
+    .toggle-btn .ind { width: 7px; height: 7px; border-radius: 50%; background: rgba(255,255,255,0.22); flex-shrink: 0; }
+    .toggle-btn.active { border-color: rgba(56,189,248,0.48); background: rgba(56,189,248,0.12); color: var(--text-primary); }
+    .toggle-btn.active .ind { background: #38bdf8; box-shadow: 0 0 7px #38bdf8; }
+
+    /* Panel detallado de Auditoría */
+    .audit-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .audit-box {
+      background: rgba(255,255,255,0.03); border: 1px solid var(--glass-border);
+      border-radius: 9px; padding: 7px 8px;
+    }
+    .ab-top { display: flex; align-items: center; justify-content: space-between; font-size: 10px; color: var(--text-muted); margin-bottom: 2px; }
+    .ab-val { font-family: var(--font-mono); font-size: 13px; font-weight: 700; color: var(--text-primary); }
+    .ab-desc { font-size: 9.5px; color: var(--text-secondary); margin-top: 2px; }
+
+    .matcap-row { display: flex; align-items: center; gap: 10px; background: rgba(255,255,255,0.03); border: 1px solid var(--glass-border); border-radius: 10px; padding: 6px 8px; }
+    #matcap-preview { width: 64px; height: 64px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.14); background: #000; flex-shrink: 0; }
+    .matcap-meta { font-size: 10px; color: var(--text-secondary); line-height: 1.4; }
+
+    .cluster-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 5px;
+      border: 1px solid var(--glass-border); background: rgba(255,255,255,0.04);
+      color: var(--text-primary); border-radius: 999px; padding: 4px 8px; font-size: 10.5px; cursor: pointer;
+    }
+    .chip.off { opacity: 0.28; filter: grayscale(0.8); }
+    .chip .cnt { font-family: var(--font-mono); font-size: 9.5px; color: var(--text-muted); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .link-btn { appearance: none; border: none; background: transparent; color: #7dd3fc; font-size: 10.5px; cursor: pointer; padding: 0; }
+
+    /* Tarjeta flotante de neurona inspeccionada */
+    .node-card {
+      position: fixed; left: calc(10px + var(--safe-left)); bottom: calc(48px + var(--safe-bottom));
+      z-index: 24; width: 292px; max-width: calc(100vw - 20px - var(--safe-left) - var(--safe-right));
+      background: var(--glass-bg-strong); backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%);
+      border: 1px solid var(--glass-border-hover); border-radius: var(--radius-lg); padding: 10px 12px;
+      box-shadow: 0 18px 48px rgba(0,0,0,0.84); display: none;
+    }
+    .node-card.open { display: block; }
+    .nc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+    .nc-title { font-size: 12.5px; font-weight: 600; color: var(--text-primary); display: flex; align-items: center; gap: 6px; word-break: break-word; }
+    .nc-close { appearance: none; border: none; background: transparent; color: var(--text-muted); font-size: 16px; line-height: 1; cursor: pointer; padding: 0 2px; }
+    .nc-sub { font-size: 10px; color: var(--text-muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 7px; }
+    .nc-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 6px 0; border-top: 1px solid rgba(255,255,255,0.07); border-bottom: 1px solid rgba(255,255,255,0.07); font-family: var(--font-mono); font-size: 10.5px; margin-bottom: 8px; }
+    .nc-stat span { display: block; font-family: var(--font-sans); font-size: 9px; color: var(--text-muted); }
+    .nc-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .nc-btn { appearance: none; border: 1px solid var(--glass-border); background: rgba(255,255,255,0.05); color: var(--text-primary); border-radius: var(--radius-sm); padding: 6px 8px; font-size: 10.5px; font-weight: 500; cursor: pointer; text-align: center; }
+    .nc-btn.primary { background: rgba(56,189,248,0.20); border-color: rgba(56,189,248,0.55); color: #e0f2fe; }
+
+    .toast {
+      position: fixed; left: 50%; top: calc(48px + var(--safe-top)); transform: translateX(-50%) translateY(-10px);
+      z-index: 60; background: var(--glass-bg-strong); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--glass-border-hover); color: var(--text-primary); padding: 6px 13px; border-radius: 999px;
+      font-size: 11px; box-shadow: 0 10px 30px rgba(0,0,0,0.78); opacity: 0; pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease; max-width: calc(100vw - 24px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    .fallback { position: fixed; inset: 0; z-index: 100; background: #05070c; display: none; align-items: center; justify-content: center; padding: 24px; text-align: center; }
+    .fallback.open { display: flex; }
+
+    @media (max-width: 767px) {
+      .control-panel {
+        top: auto; left: calc(8px + var(--safe-left)); right: calc(8px + var(--safe-right)); bottom: calc(8px + var(--safe-bottom));
+        width: auto; max-height: 48dvh; border-radius: 18px;
+      }
+      .control-panel.collapsed { transform: translateY(calc(100% + 28px)); }
+      .sheet-handle { display: flex; }
+      .slider-wrap { height: 26px; }
+      input[type="range"]::-webkit-slider-thumb { width: 21px; height: 21px; }
+      input[type="range"]::-moz-range-thumb { width: 21px; height: 21px; }
+      body.panel-open-mobile .node-card.open, body.panel-open-mobile .audit-mini { display: none; }
+      .hide-xs { display: none; }
+      .hud-btn { padding: 0 8px; }
+      .hud-pill { padding: 0 7px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport">
+    <canvas id="gl-canvas" aria-label="Connectome 3D v5"></canvas>
+    <canvas id="label-canvas" aria-hidden="true"></canvas>
+  </div>
+
+  <!-- Barra superior compacta -->
+  <header class="topbar">
+    <div class="hud-group">
+      <div class="hud-pill">
+        <span class="brand-title">Connectome v5</span>
+      </div>
+      <div class="hud-pill hud-status" id="status-pill">
+        <span class="phys-dot running" id="phys-dot"></span>
+        <span><span id="phys-label">Simulando</span> · <strong class="fps-val" id="stat-fps">--</strong> fps</span>
+      </div>
+    </div>
+
+    <div class="hud-group">
+      <button class="hud-btn" id="btn-quick-sphere" title="Cambiar tipo de esfera">
+        <span class="sphere-dot-icon" id="quick-sphere-dot"></span>
+        <span id="quick-sphere-label">Vidrio</span>
+      </button>
+      <button class="hud-btn" id="btn-quick-inject" title="Inyectar +50 notas nuevas (Evolución Incremental)">+50<span class="hide-xs"> notas</span></button>
+      <button class="hud-btn icon-only" id="btn-reset" title="Vista global">↺</button>
+      <button class="hud-btn" id="btn-panel" title="Controles">⚙<span class="hide-xs"> Controles</span></button>
+    </div>
+  </header>
+
+  <!-- Mini-tarjeta discreta de Auditoría Topológica -->
+  <button class="audit-mini" id="audit-mini" title="Abrir pestaña Física y Auditoría">
+    <span class="am-item"><span class="am-dot" id="am-dot-q"></span>Q <strong id="am-val-q">--</strong></span>
+    <span class="am-item"><span class="am-dot" id="am-dot-rho"></span>ρ <strong id="am-val-rho">--</strong></span>
+    <span class="am-item"><span class="am-dot" id="am-dot-r10"></span>R@10 <strong id="am-val-r10">--</strong></span>
+    <span class="am-item"><span class="am-dot" id="am-dot-hsep"></span>H <strong id="am-val-hsep">--</strong></span>
+  </button>
+
+  <!-- Tarjeta flotante de inspección -->
+  <section class="node-card" id="node-card" aria-live="polite">
+    <div class="nc-head">
+      <div class="nc-title"><span class="dot" id="nc-dot"></span><span id="nc-title">Nota</span></div>
+      <button class="nc-close" id="nc-close" title="Cerrar foco">✕</button>
+    </div>
+    <div class="nc-sub">
+      <span id="nc-cluster">Comunidad Leiden</span>
+      <span>·</span>
+      <span id="nc-type">Nota</span>
+    </div>
+    <div class="nc-stats">
+      <div class="nc-stat"><span>Masa m_i</span><strong id="nc-mass">1.0</strong></div>
+      <div class="nc-stat"><span>Grado</span><strong id="nc-deg">0</strong></div>
+      <div class="nc-stat"><span>Temp T_i</span><strong id="nc-temp">0.00</strong></div>
+    </div>
+    <div class="nc-actions">
+      <button class="nc-btn primary" id="nc-btn-enter">Entrar aquí</button>
+      <button class="nc-btn" id="nc-btn-pin">Anclar</button>
+    </div>
+  </section>
+
+  <!-- Panel lateral / Bottom sheet (COLAPSADO por defecto) -->
+  <aside class="control-panel collapsed" id="control-panel" aria-label="Controles Connectome v5">
+    <div class="sheet-handle" id="sheet-handle" title="Ocultar controles"><div class="sheet-handle-bar"></div></div>
+
+    <nav class="panel-tabs" role="tablist">
+      <button class="tab-btn active" data-tab="fisica" role="tab">Física</button>
+      <button class="tab-btn" data-tab="esferas" role="tab">Esferas</button>
+      <button class="tab-btn" data-tab="red" role="tab">Red</button>
+      <button class="tab-btn" data-tab="campos" role="tab">Campos</button>
+    </nav>
+
+    <div class="panel-body">
+      <!-- PESTAÑA 1: FÍSICA Y AUDITORÍA -->
+      <div class="tab-pane active" id="tab-fisica">
+        <div class="group-block">
+          <h3 class="group-title">Escala del corpus (nube caótica inicial)</h3>
+          <div class="seg-grid-3" style="margin-bottom:7px;">
+            <button class="seg-btn" data-scale="2000">2K</button>
+            <button class="seg-btn active" data-scale="5000">5K</button>
+            <button class="seg-btn" data-scale="10000">10K</button>
+          </div>
+          <div class="seg-grid-2" style="margin-bottom:6px;">
+            <button class="action-btn" id="btn-chaos">Re-simular caos</button>
+            <button class="action-btn primary" id="btn-inject">+50 notas (Inc.)</button>
+          </div>
+          <div class="seg-grid-2">
+            <button class="action-btn" id="btn-relax">Relajar +</button>
+            <button class="action-btn" id="btn-audit">Auditar ahora</button>
+          </div>
+        </div>
+
+        <div class="group-block">
+          <h3 class="group-title">Parámetros LinLog + Barnes-Hut 3D</h3>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Atracción LinLog (k_a)</span><span class="slider-val" id="val-ka">1.00</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-ka" min="0.20" max="2.50" step="0.05" value="1.00" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Repulsión Barnes-Hut (k_r)</span><span class="slider-val" id="val-kr">22.0</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-kr" min="4.0" max="60.0" step="1.0" value="22.0" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Resolución Leiden (γ₁)</span><span class="slider-val" id="val-gamma1">0.75</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-gamma1" min="0.35" max="1.60" step="0.05" value="0.75" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Precisión Octree (θ)</span><span class="slider-val" id="val-theta">0.85</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-theta" min="0.45" max="1.35" step="0.05" value="0.85" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Sesgo de campo (k_tax)</span><span class="slider-val" id="val-ktax">0.000</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-ktax" min="0.000" max="0.030" step="0.002" value="0.000" /></div>
+          </div>
+        </div>
+
+        <div class="group-block">
+          <h3 class="group-title">
+            <span>Auditoría Topológica</span>
+            <span id="audit-ms" style="font-family:var(--font-mono);color:var(--text-secondary);">-- ms</span>
+          </h3>
+          <div class="audit-grid">
+            <div class="audit-box">
+              <div class="ab-top"><span>Modularidad Q</span><span class="am-dot" id="ab-dot-q"></span></div>
+              <div class="ab-val" id="ab-val-q">--</div>
+              <div class="ab-desc">Obj. ≥ 0.40 · Comunidades L1</div>
+            </div>
+            <div class="audit-box">
+              <div class="ab-top"><span>Spearman ρ</span><span class="am-dot" id="ab-dot-rho"></span></div>
+              <div class="ab-val" id="ab-val-rho">--</div>
+              <div class="ab-desc">Obj. ≥ 0.55 · Fidelidad global</div>
+            </div>
+            <div class="audit-box">
+              <div class="ab-top"><span>Recall@10</span><span class="am-dot" id="ab-dot-r10"></span></div>
+              <div class="ab-val" id="ab-val-r10">--</div>
+              <div class="ab-desc">Obj. ≥ 0.50 · Vecindario 3D</div>
+            </div>
+            <div class="audit-box">
+              <div class="ab-top"><span>Sep. Hubs H</span><span class="am-dot" id="ab-dot-hsep"></span></div>
+              <div class="ab-val" id="ab-val-hsep">--</div>
+              <div class="ab-desc">Obj. ≥ 0.18 · Anti-hairball</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PESTAÑA 2: ESFERAS -->
+      <div class="tab-pane" id="tab-esferas">
+        <div class="group-block">
+          <h3 class="group-title">Estilo de esfera (GPU)</h3>
+          <div class="seg-grid-5" style="margin-bottom:9px;">
+            <button class="seg-btn active" data-sphere="0">Vidrio</button>
+            <button class="seg-btn" data-sphere="1">Luz</button>
+            <button class="seg-btn" data-sphere="2">Blanco</button>
+            <button class="seg-btn" data-sphere="3">Anillo</button>
+            <button class="seg-btn" data-sphere="4">Mate</button>
+          </div>
+          <div class="matcap-row">
+            <canvas id="matcap-preview" width="64" height="64"></canvas>
+            <div class="matcap-meta">
+              <strong style="color:var(--text-primary);">Atlas MatCap 2×2 (256px)</strong><br />
+              Textura compartida para hubs oscuros, somas, puentes y anillos <code>[[?]]</code>.
+            </div>
+          </div>
+        </div>
+
+        <div class="group-block">
+          <h3 class="group-title">Tamaño y masa visual</h3>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Tamaño global</span><span class="slider-val" id="val-node-scale">1.00×</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-node-scale" min="0.35" max="2.20" step="0.05" value="1.00" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Escala de hubs</span><span class="slider-val" id="val-hub-scale">1.00×</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-hub-scale" min="0.50" max="1.80" step="0.05" value="1.00" /></div>
+          </div>
+          <div class="toggle-grid" style="margin-top:8px;">
+            <button class="toggle-btn full active" id="tgl-labels"><span>Etiquetas semánticas (3 niveles)</span><span class="ind"></span></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- PESTAÑA 3: RED -->
+      <div class="tab-pane" id="tab-red">
+        <div class="group-block">
+          <h3 class="group-title">Calibración lumínica (sin saturación)</h3>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Brillo en reposo</span><span class="slider-val" id="val-brightness">0.33</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-brightness" min="0.15" max="1.00" step="0.01" value="0.33" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Intensidad de color</span><span class="slider-val" id="val-saturation">1.35×</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-saturation" min="0.80" max="1.80" step="0.05" value="1.35" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Opacidad de red</span><span class="slider-val" id="val-opacity">0.86</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-opacity" min="0.30" max="1.00" step="0.02" value="0.86" /></div>
+          </div>
+          <div class="seg-grid-2" style="margin-top:6px;">
+            <button class="seg-btn active" data-blend="chromatic">Cromática</button>
+            <button class="seg-btn" data-blend="additive">Aditiva</button>
+          </div>
+        </div>
+
+        <div class="group-block">
+          <h3 class="group-title">Fibras HEB, Niebla y Presupuesto</h3>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Curvatura HEB</span><span class="slider-val" id="val-curv">0.78</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-curv" min="0.00" max="1.00" step="0.04" value="0.78" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Niebla de profundidad 3D</span><span class="slider-val" id="val-fog">0.26</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-fog" min="0.00" max="0.85" step="0.02" value="0.26" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Presupuesto de fibras</span><span class="slider-val" id="val-budget">65%</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-budget" min="20" max="100" step="5" value="65" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Umbral fuerza w_ij</span><span class="slider-val" id="val-min-weight">0.12</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-min-weight" min="0.00" max="0.90" step="0.01" value="0.12" /></div>
+          </div>
+          <div class="toggle-grid" style="margin-top:6px;">
+            <button class="toggle-btn full active" id="tgl-breath"><span>Respiración sinusoidal GPU</span><span class="ind"></span></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- PESTAÑA 4: CAMPOS EMERGENTES (LEIDEN + OKLCH) -->
+      <div class="tab-pane" id="tab-campos">
+        <div class="group-block">
+          <h3 class="group-title">
+            <span>Comunidades Leiden (OKLCH)</span>
+            <button class="link-btn" id="btn-clusters-all">Mostrar todos</button>
+          </h3>
+          <div class="cluster-chips" id="cluster-chips"></div>
+        </div>
+        <div class="group-block">
+          <h3 class="group-title">Enjambre Exterior Asimétrico</h3>
+          <button class="toggle-btn full active" id="tgl-future-swarm">
+            <span>Conceptos Futuros [[?]]</span>
+            <span class="ind"></span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <div class="fallback" id="webgl-fallback">
+    <div style="max-width:380px;padding:20px;border-radius:16px;background:var(--glass-bg-strong);border:1px solid var(--glass-border);">
+      <h2 style="margin:0 0 8px 0;font-size:16px;">WebGL2 no disponible</h2>
+      <p style="margin:0;color:var(--text-secondary);">Este laboratorio requiere WebGL2 (GLSL 300 es) para ejecutar el conectoma 3D.</p>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       WEB WORKER INLINE (MOTOR TOPOLÓGICO ZERO-GC: W + LEIDEN + OKLCH + BARNES-HUT 3D + HEB + AUDITORÍA)
+       ========================================================================= -->
+  <script id="sim-worker-code" type="javascript/worker">
+    'use strict';
+
+    const NodeFlag = {
+      NONE: 0,
+      PINNED: 1 << 0,
+      FOCUSED: 1 << 1,
+      NEIGHBOR: 1 << 2,
+      HUB: 1 << 3,
+      BRIDGE: 1 << 4,
+      PERIPHERAL: 1 << 5,
+      FUTURE: 1 << 6,
+      NEWLY_INJECTED: 1 << 7,
+    };
+
+    const EdgeKind = {
+      EXPLICIT: 0,
+      IMPLICIT: 1,
+      FUTURE_GHOST: 2,
+    };
+
+    function createRng(seed) {
+      let s = seed >>> 0;
+      return () => {
+        s = (s + 0x6D2B79F5) >>> 0;
+        let t = Math.imul(s ^ (s >>> 15), 1 | s);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    /* Conversión exacta OKLCH -> sRGB lineal -> sRGB [0..1] */
+    function oklchToSrgb(L, C, hDeg) {
+      const hRad = (hDeg * Math.PI) / 180;
+      const a = C * Math.cos(hRad);
+      const b = C * Math.sin(hRad);
+
+      const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+      const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+      const s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+
+      const l = l_ * l_ * l_;
+      const m = m_ * m_ * m_;
+      const s = s_ * s_ * s_;
+
+      let r = +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+      let g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+      let bl = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
+
+      const toSrgb = (c) => {
+        const cl = Math.max(0, Math.min(1, c));
+        return cl <= 0.0031308 ? 12.92 * cl : 1.055 * Math.pow(cl, 1 / 2.4) - 0.055;
+      };
+      return [toSrgb(r), toSrgb(g), toSrgb(bl)];
+    }
+
+    /* =========================================================================
+     * OCTREE 3D BARNES-HUT PLANO SIN GC (FlatOctreePool)
+     * ========================================================================= */
+    class FlatOctreePool {
+      constructor(maxOctNodes) {
+        this.maxOctNodes = maxOctNodes;
+        this.count = 0;
+        this.cx = new Float32Array(maxOctNodes);
+        this.cy = new Float32Array(maxOctNodes);
+        this.cz = new Float32Array(maxOctNodes);
+        this.halfSize = new Float32Array(maxOctNodes);
+        this.mass = new Float32Array(maxOctNodes);
+        this.comX = new Float32Array(maxOctNodes);
+        this.comY = new Float32Array(maxOctNodes);
+        this.comZ = new Float32Array(maxOctNodes);
+        this.children = new Int32Array(maxOctNodes * 8);
+        this.bodyIndex = new Int32Array(maxOctNodes);
+        this.stack = new Int32Array(256);
+      }
+
+      allocNode(cx, cy, cz, hs) {
+        const idx = this.count++;
+        if (idx >= this.maxOctNodes) return -1;
+        this.cx[idx] = cx; this.cy[idx] = cy; this.cz[idx] = cz;
+        this.halfSize[idx] = hs;
+        this.mass[idx] = 0;
+        this.comX[idx] = 0; this.comY[idx] = 0; this.comZ[idx] = 0;
+        this.bodyIndex[idx] = -1;
+        const base = idx * 8;
+        for (let k = 0; k < 8; k++) this.children[base + k] = -1;
+        return idx;
+      }
+
+      build(pos, masses, flags, nodeCount) {
+        let minX = Infinity, minY = Infinity, minZ = Infinity;
+        let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+        for (let i = 0; i < nodeCount; i++) {
+          if (flags[i] & NodeFlag.FUTURE) continue;
+          const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+          if (x < minX) minX = x; if (x > maxX) maxX = x;
+          if (y < minY) minY = y; if (y > maxY) maxY = y;
+          if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+        }
+        const cx = (minX + maxX) * 0.5;
+        const cy = (minY + maxY) * 0.5;
+        const cz = (minZ + maxZ) * 0.5;
+        const hs = Math.max(maxX - minX, maxY - minY, maxZ - minZ, 10) * 0.52;
+
+        this.count = 0;
+        this.allocNode(cx, cy, cz, hs);
+
+        const MAX_DEPTH = 16;
+        for (let i = 0; i < nodeCount; i++) {
+          if (flags[i] & NodeFlag.FUTURE) continue;
+          const px = pos[i * 3], py = pos[i * 3 + 1], pz = pos[i * 3 + 2];
+          const mi = masses[i];
+          let cur = 0, depth = 0;
+
+          while (true) {
+            const bIdx = this.bodyIndex[cur];
+            if (bIdx === -1 && this.mass[cur] === 0) {
+              this.bodyIndex[cur] = i;
+              this.mass[cur] = mi;
+              this.comX[cur] = px; this.comY[cur] = py; this.comZ[cur] = pz;
+              break;
+            }
+            if (depth >= MAX_DEPTH) {
+              const nm = this.mass[cur] + mi;
+              this.comX[cur] = (this.comX[cur] * this.mass[cur] + px * mi) / nm;
+              this.comY[cur] = (this.comY[cur] * this.mass[cur] + py * mi) / nm;
+              this.comZ[cur] = (this.comZ[cur] * this.mass[cur] + pz * mi) / nm;
+              this.mass[cur] = nm;
+              this.bodyIndex[cur] = -2;
+              break;
+            }
+            if (bIdx >= 0) {
+              // Subdividir hoja existente
+              const oldI = bIdx;
+              this.bodyIndex[cur] = -1;
+              const ox = pos[oldI * 3], oy = pos[oldI * 3 + 1], oz = pos[oldI * 3 + 2];
+              const om = masses[oldI];
+              const octOld = (ox >= this.cx[cur] ? 1 : 0) | (oy >= this.cy[cur] ? 2 : 0) | (oz >= this.cz[cur] ? 4 : 0);
+              const nhs = this.halfSize[cur] * 0.5;
+              const ncx = this.cx[cur] + (octOld & 1 ? nhs : -nhs);
+              const ncy = this.cy[cur] + (octOld & 2 ? nhs : -nhs);
+              const ncz = this.cz[cur] + (octOld & 4 ? nhs : -nhs);
+              const ch = this.allocNode(ncx, ncy, ncz, nhs);
+              if (ch === -1) break;
+              this.children[cur * 8 + octOld] = ch;
+              this.bodyIndex[ch] = oldI;
+              this.mass[ch] = om;
+              this.comX[ch] = ox; this.comY[ch] = oy; this.comZ[ch] = oz;
+            }
+
+            const oct = (px >= this.cx[cur] ? 1 : 0) | (py >= this.cy[cur] ? 2 : 0) | (pz >= this.cz[cur] ? 4 : 0);
+            let ch = this.children[cur * 8 + oct];
+            if (ch === -1) {
+              const nhs = this.halfSize[cur] * 0.5;
+              const ncx = this.cx[cur] + (oct & 1 ? nhs : -nhs);
+              const ncy = this.cy[cur] + (oct & 2 ? nhs : -nhs);
+              const ncz = this.cz[cur] + (oct & 4 ? nhs : -nhs);
+              ch = this.allocNode(ncx, ncy, ncz, nhs);
+              if (ch === -1) break;
+              this.children[cur * 8 + oct] = ch;
+            }
+            cur = ch;
+            depth++;
+          }
+        }
+
+        // Resumen multipolar bottom-up lineal (cero recursión)
+        for (let n = this.count - 1; n >= 0; n--) {
+          if (this.bodyIndex[n] !== -1) continue;
+          let mSum = 0, xSum = 0, ySum = 0, zSum = 0;
+          const base = n * 8;
+          for (let k = 0; k < 8; k++) {
+            const ch = this.children[base + k];
+            if (ch !== -1) {
+              const cm = this.mass[ch];
+              mSum += cm;
+              xSum += this.comX[ch] * cm;
+              ySum += this.comY[ch] * cm;
+              zSum += this.comZ[ch] * cm;
+            }
+          }
+          this.mass[n] = mSum;
+          if (mSum > 0) {
+            this.comX[n] = xSum / mSum;
+            this.comY[n] = ySum / mSum;
+            this.comZ[n] = zSum / mSum;
+          }
+        }
+      }
+
+      computeRepulsion(i, px, py, pz, mi, kr, epsR2, theta, outF) {
+        let fx = 0, fy = 0, fz = 0;
+        let sp = 0;
+        this.stack[sp++] = 0;
+
+        while (sp > 0) {
+          const n = this.stack[--sp];
+          const nm = this.mass[n];
+          if (nm <= 0) continue;
+          const bIdx = this.bodyIndex[n];
+          if (bIdx === i) continue;
+
+          const dx = this.comX[n] - px;
+          const dy = this.comY[n] - py;
+          const dz = this.comZ[n] - pz;
+          const d2 = dx * dx + dy * dy + dz * dz;
+          const d = Math.sqrt(d2) + 1e-4;
+
+          if (bIdx !== -1 || (2.0 * this.halfSize[n]) / d < theta) {
+            const mag = (kr * mi * nm) / ((d2 + epsR2) * d);
+            fx -= dx * mag;
+            fy -= dy * mag;
+            fz -= dz * mag;
+          } else {
+            const base = n * 8;
+            for (let k = 0; k < 8; k++) {
+              const ch = this.children[base + k];
+              if (ch !== -1 && sp < 255) this.stack[sp++] = ch;
+            }
+          }
+        }
+        outF[i * 3] += fx;
+        outF[i * 3 + 1] += fy;
+        outF[i * 3 + 2] += fz;
+      }
+
+      /* Consulta k-NN espacial reutilizando el Octree para Recall@10 */
+      findKNearest(queryIdx, pos, k, outIndices, outDists) {
+        const qx = pos[queryIdx * 3], qy = pos[queryIdx * 3 + 1], qz = pos[queryIdx * 3 + 2];
+        let count = 0;
+        let maxD2 = Infinity;
+
+        let sp = 0;
+        this.stack[sp++] = 0;
+        while (sp > 0) {
+          const n = this.stack[--sp];
+          if (this.mass[n] <= 0) continue;
+          // Distancia mínima a la caja AABB del octante
+          const hs = this.halfSize[n];
+          const dxB = Math.max(0, Math.abs(qx - this.cx[n]) - hs);
+          const dyB = Math.max(0, Math.abs(qy - this.cy[n]) - hs);
+          const dzB = Math.max(0, Math.abs(qz - this.cz[n]) - hs);
+          if (dxB * dxB + dyB * dyB + dzB * dzB >= maxD2) continue;
+
+          const bIdx = this.bodyIndex[n];
+          if (bIdx >= 0) {
+            if (bIdx === queryIdx) continue;
+            const dx = pos[bIdx * 3] - qx, dy = pos[bIdx * 3 + 1] - qy, dz = pos[bIdx * 3 + 2] - qz;
+            const d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 < maxD2) {
+              if (count < k) {
+                outIndices[count] = bIdx;
+                outDists[count] = d2;
+                count++;
+              } else {
+                let worst = 0;
+                for (let j = 1; j < k; j++) if (outDists[j] > outDists[worst]) worst = j;
+                outIndices[worst] = bIdx;
+                outDists[worst] = d2;
+              }
+              if (count === k) {
+                maxD2 = outDists[0];
+                for (let j = 1; j < k; j++) if (outDists[j] > maxD2) maxD2 = outDists[j];
+              }
+            }
+          } else if (bIdx === -1) {
+            const base = n * 8;
+            for (let c = 0; c < 8; c++) {
+              const ch = this.children[base + c];
+              if (ch !== -1 && sp < 255) this.stack[sp++] = ch;
+            }
+          }
+        }
+        return count;
+      }
+    }
+
+    /* =========================================================================
+     * LEIDEN JERÁRQUICO SOBRE CSR (FAST LOCAL MOVE + REFINAMIENTO + AGREGACIÓN)
+     * ========================================================================= */
+    function runLeidenSingleLevel(N, adjOffsets, adjNeighbors, adjWeights, gamma, rng) {
+      const comm = new Int32Array(N);
+      const deg = new Float32Array(N);
+      let twoM = 0;
+      for (let i = 0; i < N; i++) {
+        comm[i] = i;
+        let d = 0;
+        for (let k = adjOffsets[i]; k < adjOffsets[i + 1]; k++) d += adjWeights[k];
+        deg[i] = d;
+        twoM += d;
+      }
+      if (twoM <= 0) return { comm, count: N, Q: 0 };
+
+      const commTot = new Float32Array(N);
+      for (let i = 0; i < N; i++) commTot[i] = deg[i];
+
+      // Cola circular Int32Array
+      const queue = new Int32Array(N + 1);
+      const inQueue = new Uint8Array(N);
+      let qHead = 0, qTail = 0;
+      const order = new Int32Array(N);
+      for (let i = 0; i < N; i++) order[i] = i;
+      for (let i = N - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        const tmp = order[i]; order[i] = order[j]; order[j] = tmp;
+      }
+      for (let i = 0; i < N; i++) {
+        queue[qTail] = order[i];
+        qTail = (qTail + 1) % (N + 1);
+        inQueue[order[i]] = 1;
+      }
+
+      const neighCommW = new Float32Array(N);
+      const touched = new Int32Array(N);
+      const invTwoM = 1.0 / twoM;
+      const invM = 2.0 / twoM;
+      let moves = 0;
+      const maxMoves = N * 6;
+
+      // Fase 1: Fast Local Move
+      while (qHead !== qTail && moves < maxMoves) {
+        const u = queue[qHead];
+        qHead = (qHead + 1) % (N + 1);
+        inQueue[u] = 0;
+
+        const ku = deg[u];
+        if (ku <= 0) continue;
+        const oldC = comm[u];
+        let tCount = 0;
+
+        for (let k = adjOffsets[u]; k < adjOffsets[u + 1]; k++) {
+          const v = adjNeighbors[k];
+          if (v === u) continue;
+          const cv = comm[v];
+          if (neighCommW[cv] === 0) touched[tCount++] = cv;
+          neighCommW[cv] += adjWeights[k];
+        }
+
+        const kiOld = neighCommW[oldC];
+        commTot[oldC] -= ku;
+
+        let bestC = oldC;
+        let bestGain = 1e-6;
+        for (let t = 0; t < tCount; t++) {
+          const c = touched[t];
+          const kiC = neighCommW[c];
+          const gain = (kiC - kiOld) * invM - gamma * ku * (commTot[c] - commTot[oldC]) * invTwoM * invTwoM;
+          if (gain > bestGain) {
+            bestGain = gain;
+            bestC = c;
+          }
+          neighCommW[c] = 0;
+        }
+        neighCommW[oldC] = 0;
+
+        commTot[bestC] += ku;
+        if (bestC !== oldC) {
+          comm[u] = bestC;
+          moves++;
+          for (let k = adjOffsets[u]; k < adjOffsets[u + 1]; k++) {
+            const v = adjNeighbors[k];
+            if (comm[v] !== bestC && !inQueue[v]) {
+              queue[qTail] = v;
+              qTail = (qTail + 1) % (N + 1);
+              inQueue[v] = 1;
+            }
+          }
+        }
+      }
+
+      // Fase 2: Refinamiento (garantiza conectividad interna por BFS dentro de cada comunidad)
+      const visited = new Uint8Array(N);
+      const bfsQ = new Int32Array(N);
+      const refined = new Int32Array(N);
+      let nextId = 0;
+      for (let i = 0; i < N; i++) {
+        if (visited[i]) continue;
+        const targetC = comm[i];
+        let h = 0, t = 0;
+        bfsQ[t++] = i; visited[i] = 1; refined[i] = nextId;
+        while (h < t) {
+          const u = bfsQ[h++];
+          for (let k = adjOffsets[u]; k < adjOffsets[u + 1]; k++) {
+            const v = adjNeighbors[k];
+            if (!visited[v] && comm[v] === targetC) {
+              visited[v] = 1;
+              refined[v] = nextId;
+              bfsQ[t++] = v;
+            }
+          }
+        }
+        nextId++;
+      }
+
+      // Calcular modularidad Q exacta
+      const inW = new Float32Array(nextId);
+      const totW = new Float32Array(nextId);
+      for (let i = 0; i < N; i++) {
+        const ci = refined[i];
+        totW[ci] += deg[i];
+        for (let k = adjOffsets[i]; k < adjOffsets[i + 1]; k++) {
+          if (refined[adjNeighbors[k]] === ci) inW[ci] += adjWeights[k];
+        }
+      }
+      let Q = 0;
+      for (let c = 0; c < nextId; c++) {
+        Q += inW[c] * invTwoM - (totW[c] * invTwoM) * (totW[c] * invTwoM);
+      }
+
+      return { comm: refined, count: nextId, Q };
+    }
+
+    /* Agrega super-grafo para ejecutar el 2º nivel jerárquico */
+    function runHierarchicalLeiden(realCount, adjOffsets, adjNeighbors, adjWeights, gamma1, gamma0, rng) {
+      // Nivel Meso L0 (resolución alta)
+      const l0 = runLeidenSingleLevel(realCount, adjOffsets, adjNeighbors, adjWeights, gamma0, rng);
+      const K0 = l0.count;
+
+      // Construir grafo agregado de K0 super-nodos
+      const edgeMap = new Map();
+      for (let u = 0; u < realCount; u++) {
+        const cu = l0.comm[u];
+        for (let k = adjOffsets[u]; k < adjOffsets[u + 1]; k++) {
+          const v = adjNeighbors[k];
+          if (v <= u) continue;
+          const cv = l0.comm[v];
+          if (cu === cv) continue;
+          const a = cu < cv ? cu : cv;
+          const b = cu < cv ? cv : cu;
+          const key = a * K0 + b;
+          edgeMap.set(key, (edgeMap.get(key) || 0) + adjWeights[k]);
+        }
+      }
+
+      const sDeg = new Uint32Array(K0);
+      for (const key of edgeMap.keys()) {
+        const a = Math.floor(key / K0), b = key % K0;
+        sDeg[a]++; sDeg[b]++;
+      }
+      const sOff = new Uint32Array(K0 + 1);
+      for (let i = 0; i < K0; i++) sOff[i + 1] = sOff[i] + sDeg[i];
+      const sNei = new Uint32Array(sOff[K0]);
+      const sW = new Float32Array(sOff[K0]);
+      const cur = new Uint32Array(sOff.subarray(0, K0));
+      for (const [key, w] of edgeMap.entries()) {
+        const a = Math.floor(key / K0), b = key % K0;
+        const pa = cur[a]++; sNei[pa] = b; sW[pa] = w;
+        const pb = cur[b]++; sNei[pb] = a; sW[pb] = w;
+      }
+
+      // Nivel Macro L1 (resolución baja)
+      const l1Agg = runLeidenSingleLevel(K0, sOff, sNei, sW, gamma1, rng);
+      const clusterL1 = new Uint32Array(realCount);
+      const counts = new Uint32Array(l1Agg.count);
+      for (let i = 0; i < realCount; i++) {
+        const c = l1Agg.comm[l0.comm[i]];
+        clusterL1[i] = c;
+        counts[c]++;
+      }
+
+      // Compactar comunidades diminutas (< 1.5% del grafo) en las Top-14 macro-comunidades para HUD limpio
+      const order = Array.from({ length: l1Agg.count }, (_, i) => i).sort((a, b) => counts[b] - counts[a]);
+      const maxMacro = Math.min(14, order.length);
+      const remap = new Int32Array(l1Agg.count).fill(-1);
+      for (let k = 0; k < maxMacro; k++) remap[order[k]] = k;
+
+      const finalL1 = new Uint32Array(realCount);
+      for (let i = 0; i < realCount; i++) {
+        const c = clusterL1[i];
+        finalL1[i] = remap[c] >= 0 ? remap[c] : (maxMacro - 1);
+      }
+
+      // Modularidad Q exacta sobre finalL1
+      let twoM = 0;
+      const inW = new Float32Array(maxMacro);
+      const totW = new Float32Array(maxMacro);
+      for (let u = 0; u < realCount; u++) {
+        const cu = finalL1[u];
+        for (let k = adjOffsets[u]; k < adjOffsets[u + 1]; k++) {
+          const w = adjWeights[k];
+          twoM += w;
+          totW[cu] += w;
+          if (finalL1[adjNeighbors[k]] === cu) inW[cu] += w;
+        }
+      }
+      let Q = 0;
+      if (twoM > 0) {
+        for (let c = 0; c < maxMacro; c++) {
+          Q += inW[c] / twoM - (totW[c] / twoM) * (totW[c] / twoM);
+        }
+      }
+
+      return { clusterL0: l0.comm, countL0: K0, clusterL1: finalL1, countL1: maxMacro, Q };
+    }
+
+    /* Ordenamiento circular por vector de Fiedler + Coloración perceptual OKLCH */
+    function computeOklchPalette(K, realCount, clusterL1, adjOffsets, adjNeighbors, adjWeights) {
+      const T = new Float32Array(K * K);
+      const tot = new Float32Array(K);
+      const intra = new Float32Array(K);
+      for (let u = 0; u < realCount; u++) {
+        const cu = clusterL1[u];
+        for (let k = adjOffsets[u]; k < adjOffsets[u + 1]; k++) {
+          const cv = clusterL1[adjNeighbors[k]];
+          const w = adjWeights[k];
+          tot[cu] += w;
+          if (cu === cv) intra[cu] += w;
+          else T[cu * K + cv] += w;
+        }
+      }
+      for (let a = 0; a < K; a++) {
+        for (let b = 0; b < K; b++) {
+          if (a !== b && tot[a] > 0 && tot[b] > 0) {
+            T[a * K + b] /= Math.sqrt(tot[a] * tot[b]);
+          }
+        }
+      }
+
+      // Vector de Fiedler aproximado (iteración de potencia desplazada sobre Laplaciano normalizado)
+      const v = new Float32Array(K);
+      for (let i = 0; i < K; i++) v[i] = Math.cos((i + 0.5) * Math.PI / Math.max(1, K));
+      const tmp = new Float32Array(K);
+      for (let iter = 0; iter < 30; iter++) {
+        let mean = 0;
+        for (let i = 0; i < K; i++) {
+          let sum = 0;
+          for (let j = 0; j < K; j++) sum += T[i * K + j] * v[j];
+          tmp[i] = v[i] * 0.65 + sum * 0.35;
+          mean += tmp[i];
+        }
+        mean /= Math.max(1, K);
+        let norm = 0;
+        for (let i = 0; i < K; i++) { tmp[i] -= mean; norm += tmp[i] * tmp[i]; }
+        norm = Math.sqrt(norm) || 1;
+        for (let i = 0; i < K; i++) v[i] = tmp[i] / norm;
+      }
+
+      const rank = Array.from({ length: K }, (_, i) => i).sort((a, b) => v[a] - v[b]);
+      const colorsRgb = new Float32Array(16 * 3);
+      for (let r = 0; r < K; r++) {
+        const cId = rank[r];
+        const hue = (r / Math.max(1, K)) * 360.0 + 18.0;
+        const cohesion = tot[cId] > 0 ? Math.min(1, intra[cId] / tot[cId]) : 0.5;
+        const chroma = 0.14 + 0.05 * cohesion;
+        const rgb = oklchToSrgb(0.68, chroma, hue);
+        colorsRgb[cId * 3] = rgb[0];
+        colorsRgb[cId * 3 + 1] = rgb[1];
+        colorsRgb[cId * 3 + 2] = rgb[2];
+      }
+      // Slot 15 reservado para Conceptos Futuros [[?]]
+      const futRgb = oklchToSrgb(0.76, 0.11, 215);
+      colorsRgb[15 * 3] = futRgb[0];
+      colorsRgb[15 * 3 + 1] = futRgb[1];
+      colorsRgb[15 * 3 + 2] = futRgb[2];
+      return colorsRgb;
+    }
+
+    /* =========================================================================
+     * ESTADO DEL WORKER Y GENERADOR DE CORPUS ORGÁNICO (MATRIZ COMPUESTA W)
+     * ========================================================================= */
+    let sim = null;
+    let timerId = null;
+
+    function buildOrganicCorpus(totalNodes, seed, config) {
+      const rng = createRng(seed);
+      const futureCount = Math.max(30, Math.round(totalNodes * 0.06));
+      const realCount = totalNodes - futureCount;
+      const latentTopics = 10;
+
+      // Posiciones iniciales: nube esférica caótica neutra (SIN centroides ni hemisferios)
+      const positions = new Float32Array(totalNodes * 3);
+      const prevPositions = new Float32Array(totalNodes * 3);
+      const infoDensity = new Float32Array(totalNodes);
+      const nodeFlags = new Uint8Array(totalNodes);
+      const nodeTopic = new Uint8Array(totalNodes);
+      const labels = new Array(totalNodes);
+
+      const topicNames = ['Sistemas','Software','Neuro','Filosofía','Proyectos','Lecturas','Diseño','IA','Estrategia','Escritura'];
+      const prefixes = ['MOC','Nota','Concepto','Modelo','Síntesis','Tesis','Patrón','Guía'];
+      const topicMembers = Array.from({ length: latentTopics }, () => []);
+      const topicHubs = Array.from({ length: latentTopics }, () => []);
+
+      for (let i = 0; i < realCount; i++) {
+        const u = rng() * 2 - 1, th = rng() * Math.PI * 2, rp = Math.sqrt(Math.max(0, 1 - u * u));
+        const r = 110 * Math.cbrt(rng());
+        positions[i * 3] = Math.cos(th) * rp * r;
+        positions[i * 3 + 1] = u * r;
+        positions[i * 3 + 2] = Math.sin(th) * rp * r;
+
+        const tp = Math.floor(Math.pow(rng(), 1.15) * latentTopics) % latentTopics;
+        nodeTopic[i] = tp;
+        topicMembers[tp].push(i);
+
+        const roll = rng();
+        if (roll < 0.018) {
+          nodeFlags[i] = NodeFlag.HUB;
+          infoDensity[i] = 0.75 + rng() * 0.25;
+          topicHubs[tp].push(i);
+          labels[i] = `MOC ${topicNames[tp]} ${i + 1}`;
+        } else if (roll < 0.22) {
+          infoDensity[i] = 0.40 + rng() * 0.35;
+          if (rng() < 0.25) topicHubs[tp].push(i);
+          labels[i] = `${prefixes[i % prefixes.length]} ${topicNames[tp]} ${i + 1}`;
+        } else if (roll > 0.94) {
+          nodeFlags[i] = NodeFlag.PERIPHERAL;
+          infoDensity[i] = 0.05 + rng() * 0.15;
+          labels[i] = `Semilla ${topicNames[tp]} ${i + 1}`;
+        } else {
+          infoDensity[i] = 0.15 + rng() * 0.35;
+          labels[i] = `${prefixes[(i + 2) % prefixes.length]} ${topicNames[tp]} ${i + 1}`;
+        }
+      }
+
+      for (let i = realCount; i < totalNodes; i++) {
+        const u = rng() * 2 - 1, th = rng() * Math.PI * 2, rp = Math.sqrt(Math.max(0, 1 - u * u));
+        const r = 160 + rng() * 35;
+        positions[i * 3] = Math.cos(th) * rp * r;
+        positions[i * 3 + 1] = u * r;
+        positions[i * 3 + 2] = Math.sin(th) * rp * r;
+        nodeFlags[i] = NodeFlag.FUTURE;
+        infoDensity[i] = 0.1;
+        nodeTopic[i] = Math.floor(rng() * latentTopics);
+        labels[i] = `[[Futuro ${topicNames[nodeTopic[i]]} ${i - realCount + 1}]]`;
+      }
+
+      // Matriz de afinidad latente asimétrica para generar enlaces realistas
+      const pairMap = new Map();
+      const addPair = (a, b, eLink, eRecip, eCocit, eTag, isExplicit) => {
+        if (a === b) return;
+        const u = a < b ? a : b, v = a < b ? b : a;
+        const key = u * totalNodes + v;
+        let rec = pairMap.get(key);
+        if (!rec) {
+          rec = { u, v, eLink: 0, eRecip: 0, eCocit: 0, eTag: 0, isExplicit: false };
+          pairMap.set(key, rec);
+        }
+        rec.eLink = Math.min(1, rec.eLink + eLink);
+        rec.eRecip = Math.max(rec.eRecip, eRecip);
+        rec.eCocit = Math.min(1, rec.eCocit + eCocit);
+        rec.eTag = Math.min(1, rec.eTag + eTag);
+        if (isExplicit) rec.isExplicit = true;
+      };
+
+      // Enlaces explícitos (intrazona fuertes + puentes inter-zona)
+      for (let i = 0; i < realCount; i++) {
+        const isPer = (nodeFlags[i] & NodeFlag.PERIPHERAL) !== 0;
+        const tp = nodeTopic[i];
+        const m = topicMembers[tp], h = topicHubs[tp];
+        const degTarget = isPer ? (rng() < 0.65 ? 1 : 0) : ((nodeFlags[i] & NodeFlag.HUB) ? 6 : 2 + (rng() < 0.45 ? 1 : 0));
+
+        for (let d = 0; d < degTarget; d++) {
+          let target;
+          if (rng() < 0.80) {
+            target = (h.length > 0 && rng() < 0.55) ? h[Math.floor(rng() * h.length)] : m[Math.floor(rng() * m.length)];
+          } else {
+            // Puente hacia tópico vecino o distante
+            const otherTp = rng() < 0.65 ? (tp + 1 + Math.floor(rng() * 2)) % latentTopics : Math.floor(rng() * latentTopics);
+            const om = topicMembers[otherTp];
+            target = om[Math.floor(rng() * om.length)];
+          }
+          const isRecip = rng() < 0.35 ? 1 : 0;
+          const isEmbed = rng() < 0.18 ? 0.25 : 0;
+          addPair(i, target, 0.55 + isEmbed, isRecip, rng() < 0.3 ? 0.45 : 0, rng() < 0.5 ? 0.65 : 0, true);
+        }
+
+        // Aristas implícitas (co-citación / tag-IDF)
+        if (!isPer && rng() < 0.45) {
+          const target = m[Math.floor(rng() * m.length)];
+          addPair(i, target, 0, 0, 0.4 + rng() * 0.4, 0.5 + rng() * 0.4, false);
+        }
+      }
+
+      // Calcular w_ij = s_ij / (s_ij + 0.35) y esparsificar implícitas (w >= 0.12, Top-6 por nodo)
+      const explicitEdges = [];
+      const implicitByNode = Array.from({ length: realCount }, () => []);
+
+      for (const rec of pairMap.values()) {
+        const s = 0.45 * rec.eLink + 0.20 * rec.eRecip + 0.15 * rec.eCocit + 0.15 * rec.eTag;
+        const w = s / (s + 0.35);
+        if (rec.isExplicit) {
+          explicitEdges.push({ u: rec.u, v: rec.v, w, kind: EdgeKind.EXPLICIT });
+        } else if (w >= 0.12) {
+          implicitByNode[rec.u].push({ u: rec.u, v: rec.v, w });
+        }
+      }
+
+      const finalEdges = explicitEdges.slice();
+      for (let i = 0; i < realCount; i++) {
+        const list = implicitByNode[i];
+        if (list.length === 0) continue;
+        list.sort((a, b) => b.w - a.w);
+        const take = Math.min(6, list.length);
+        for (let j = 0; j < take; j++) {
+          finalEdges.push({ u: list[j].u, v: list[j].v, w: list[j].w, kind: EdgeKind.IMPLICIT });
+        }
+      }
+
+      // Enlaces asimétricos hacia Conceptos Futuros [[?]]
+      for (let f = realCount; f < totalNodes; f++) {
+        const tp = nodeTopic[f];
+        const m = topicMembers[tp];
+        const invokers = 1 + (rng() < 0.45 ? 1 : 0);
+        for (let k = 0; k < invokers; k++) {
+          const src = m[Math.floor(rng() * m.length)];
+          finalEdges.push({ u: src, v: f, w: 0.18 + rng() * 0.15, kind: EdgeKind.FUTURE_GHOST });
+        }
+      }
+
+      // Ordenar aristas por peso w_ij descendente para presupuesto O(1) en GPU
+      finalEdges.sort((a, b) => b.w - a.w);
+
+      const edgeCount = finalEdges.length;
+      const edgeSources = new Uint32Array(edgeCount);
+      const edgeTargets = new Uint32Array(edgeCount);
+      const edgeWeights = new Float32Array(edgeCount);
+      const edgeKind = new Uint8Array(edgeCount);
+      for (let e = 0; e < edgeCount; e++) {
+        edgeSources[e] = finalEdges[e].u;
+        edgeTargets[e] = finalEdges[e].v;
+        edgeWeights[e] = finalEdges[e].w;
+        edgeKind[e] = finalEdges[e].kind;
+      }
+
+      return initSimulationState({
+        totalNodes, realCount, edgeCount,
+        positions, prevPositions, infoDensity, nodeFlags, labels,
+        edgeSources, edgeTargets, edgeWeights, edgeKind,
+        config, seed,
+      });
+    }
+
+    function buildCSRAndMasses(st) {
+      const { totalNodes, realCount, edgeCount, edgeSources, edgeTargets, edgeWeights, edgeKind, infoDensity } = st;
+      const degCount = new Uint32Array(totalNodes);
+      const realDegCount = new Uint32Array(realCount);
+      const kSum = new Float32Array(totalNodes);
+
+      for (let e = 0; e < edgeCount; e++) {
+        const u = edgeSources[e], v = edgeTargets[e], w = edgeWeights[e];
+        degCount[u]++; degCount[v]++;
+        if (edgeKind[e] !== EdgeKind.FUTURE_GHOST) {
+          realDegCount[u]++; realDegCount[v]++;
+          kSum[u] += w; kSum[v] += w;
+        }
+      }
+
+      // CSR completo (para vecindario UI) y CSR real (para Leiden y auditoría)
+      const adjOffsets = new Uint32Array(totalNodes + 1);
+      const realAdjOffsets = new Uint32Array(realCount + 1);
+      for (let i = 0; i < totalNodes; i++) adjOffsets[i + 1] = adjOffsets[i] + degCount[i];
+      for (let i = 0; i < realCount; i++) realAdjOffsets[i + 1] = realAdjOffsets[i] + realDegCount[i];
+
+      const adjNeighbors = new Uint32Array(adjOffsets[totalNodes]);
+      const adjEdgeIdx = new Uint32Array(adjOffsets[totalNodes]);
+      const realAdjNeighbors = new Uint32Array(realAdjOffsets[realCount]);
+      const realAdjWeights = new Float32Array(realAdjOffsets[realCount]);
+
+      const cAll = new Uint32Array(adjOffsets.subarray(0, totalNodes));
+      const cReal = new Uint32Array(realAdjOffsets.subarray(0, realCount));
+
+      for (let e = 0; e < edgeCount; e++) {
+        const u = edgeSources[e], v = edgeTargets[e], w = edgeWeights[e];
+        let p = cAll[u]++; adjNeighbors[p] = v; adjEdgeIdx[p] = e;
+        p = cAll[v]++; adjNeighbors[p] = u; adjEdgeIdx[p] = e;
+        if (edgeKind[e] !== EdgeKind.FUTURE_GHOST) {
+          let pr = cReal[u]++; realAdjNeighbors[pr] = v; realAdjWeights[pr] = w;
+          pr = cReal[v]++; realAdjNeighbors[pr] = u; realAdjWeights[pr] = w;
+        }
+      }
+
+      // Masa gravitatoria logarítmica m_i = 1 + 1.25 * ln(1 + k_i) + 0.85 * infoDensity_i
+      const masses = new Float32Array(totalNodes);
+      const radii = new Float32Array(totalNodes);
+      for (let i = 0; i < totalNodes; i++) {
+        const m = 1.0 + 1.25 * Math.log1p(kSum[i]) + 0.85 * infoDensity[i];
+        masses[i] = m;
+        radii[i] = (st.nodeFlags[i] & NodeFlag.FUTURE) ? 1.05 : (0.52 + m * 0.42);
+      }
+
+      st.adjOffsets = adjOffsets; st.adjNeighbors = adjNeighbors; st.adjEdgeIdx = adjEdgeIdx;
+      st.realAdjOffsets = realAdjOffsets; st.realAdjNeighbors = realAdjNeighbors; st.realAdjWeights = realAdjWeights;
+      st.masses = masses; st.radii = radii; st.degCount = degCount;
+    }
+
+    function initSimulationState(st) {
+      buildCSRAndMasses(st);
+      const rng = createRng((st.seed + 1337) >>> 0);
+      const leiden = runHierarchicalLeiden(
+        st.realCount, st.realAdjOffsets, st.realAdjNeighbors, st.realAdjWeights,
+        st.config.gamma1, 1.60, rng
+      );
+
+      st.clusterL0 = leiden.clusterL0;
+      st.countL0 = leiden.countL0;
+      st.clusterL1 = new Uint32Array(st.totalNodes);
+      for (let i = 0; i < st.realCount; i++) st.clusterL1[i] = leiden.clusterL1[i];
+      for (let i = st.realCount; i < st.totalNodes; i++) st.clusterL1[i] = 15; // Enjambre exterior
+      st.countL1 = leiden.countL1;
+      st.modularityQ = leiden.Q;
+
+      st.clusterColorsRgb = computeOklchPalette(
+        st.countL1, st.realCount, leiden.clusterL1,
+        st.realAdjOffsets, st.realAdjNeighbors, st.realAdjWeights
+      );
+
+      st.clusterCentroidsL1 = new Float32Array(16 * 3);
+      st.clusterCentroidsL0 = new Float32Array(st.countL0 * 3);
+      st.forces = new Float32Array(st.totalNodes * 3);
+      st.prevForces = new Float32Array(st.totalNodes * 3);
+      st.temp = new Float32Array(st.totalNodes).fill(1.0);
+      for (let i = 0; i < st.totalNodes; i++) {
+        if (st.nodeFlags[i] & NodeFlag.PINNED) st.temp[i] = 0.0;
+      }
+
+      st.octree = new FlatOctreePool(Math.max(4096, Math.ceil(st.totalNodes * 2.8)));
+      st.globalSpeed = 0.8;
+      st.tick = 0;
+      st.maxTicks = 280;
+      st.calmTicks = 0;
+      st.isIncremental = false;
+      st.state = 'running';
+
+      updateCentroids(st);
+      st.edgeControlPoints = computeHEB(st);
+      return st;
+    }
+
+    function updateCentroids(st) {
+      const { realCount, totalNodes, positions, clusterL1, clusterL0, countL1, countL0, clusterCentroidsL1, clusterCentroidsL0 } = st;
+      clusterCentroidsL1.fill(0);
+      const cnt1 = new Uint32Array(16);
+      clusterCentroidsL0.fill(0);
+      const cnt0 = new Uint32Array(countL0);
+
+      let vx = 0, vy = 0, vz = 0;
+      for (let i = 0; i < realCount; i++) {
+        const px = positions[i * 3], py = positions[i * 3 + 1], pz = positions[i * 3 + 2];
+        vx += px; vy += py; vz += pz;
+        const c1 = clusterL1[i];
+        clusterCentroidsL1[c1 * 3] += px; clusterCentroidsL1[c1 * 3 + 1] += py; clusterCentroidsL1[c1 * 3 + 2] += pz;
+        cnt1[c1]++;
+        if (i < clusterL0.length) {
+          const c0 = clusterL0[i];
+          clusterCentroidsL0[c0 * 3] += px; clusterCentroidsL0[c0 * 3 + 1] += py; clusterCentroidsL0[c0 * 3 + 2] += pz;
+          cnt0[c0]++;
+        }
+      }
+      st.vaultCenter = [vx / Math.max(1, realCount), vy / Math.max(1, realCount), vz / Math.max(1, realCount)];
+
+      for (let c = 0; c < countL1; c++) {
+        if (cnt1[c] > 0) {
+          clusterCentroidsL1[c * 3] /= cnt1[c];
+          clusterCentroidsL1[c * 3 + 1] /= cnt1[c];
+          clusterCentroidsL1[c * 3 + 2] /= cnt1[c];
+        }
+      }
+      for (let c = 0; c < countL0; c++) {
+        if (cnt0[c] > 0) {
+          clusterCentroidsL0[c * 3] /= cnt0[c];
+          clusterCentroidsL0[c * 3 + 1] /= cnt0[c];
+          clusterCentroidsL0[c * 3 + 2] /= cnt0[c];
+        }
+      }
+
+      // Centroide del enjambre exterior [[?]]
+      let fx = 0, fy = 0, fz = 0, fc = 0;
+      for (let i = realCount; i < totalNodes; i++) {
+        fx += positions[i * 3]; fy += positions[i * 3 + 1]; fz += positions[i * 3 + 2]; fc++;
+      }
+      if (fc > 0) {
+        clusterCentroidsL1[15 * 3] = fx / fc;
+        clusterCentroidsL1[15 * 3 + 1] = fy / fc;
+        clusterCentroidsL1[15 * 3 + 2] = fz / fc;
+      }
+    }
+
+    function computeHEB(st) {
+      const { edgeCount, edgeSources, edgeTargets, edgeWeights, edgeKind, positions, clusterL1, clusterL0, clusterCentroidsL1, clusterCentroidsL0, vaultCenter } = st;
+      const ctrl = new Float32Array(edgeCount * 3);
+      const vcX = vaultCenter[0], vcY = vaultCenter[1], vcZ = vaultCenter[2];
+
+      for (let e = 0; e < edgeCount; e++) {
+        const u = edgeSources[e], v = edgeTargets[e], w = edgeWeights[e];
+        const ax = positions[u * 3], ay = positions[u * 3 + 1], az = positions[u * 3 + 2];
+        const bx = positions[v * 3], by = positions[v * 3 + 1], bz = positions[v * 3 + 2];
+        const mx = (ax + bx) * 0.5, my = (ay + by) * 0.5, mz = (az + bz) * 0.5;
+
+        if (edgeKind[e] === EdgeKind.FUTURE_GHOST) {
+          ctrl[e * 3] = mx; ctrl[e * 3 + 1] = my + 16; ctrl[e * 3 + 2] = mz;
+          continue;
+        }
+        const c1u = clusterL1[u], c1v = clusterL1[v];
+        const c0u = u < clusterL0.length ? clusterL0[u] : 0;
+        const c0v = v < clusterL0.length ? clusterL0[v] : 0;
+
+        if (c0u === c0v) {
+          // Intrazona fuerte: corta y tensa
+          const beta = 0.15 * (1.0 - w);
+          ctrl[e * 3] = mx * (1 - beta) + clusterCentroidsL0[c0u * 3] * beta;
+          ctrl[e * 3 + 1] = my * (1 - beta) + clusterCentroidsL0[c0u * 3 + 1] * beta;
+          ctrl[e * 3 + 2] = mz * (1 - beta) + clusterCentroidsL0[c0u * 3 + 2] * beta;
+        } else if (c1u === c1v) {
+          const beta = 0.45;
+          const cx = (clusterCentroidsL0[c0u * 3] + clusterCentroidsL0[c0v * 3]) * 0.5;
+          const cy = (clusterCentroidsL0[c0u * 3 + 1] + clusterCentroidsL0[c0v * 3 + 1]) * 0.5;
+          const cz = (clusterCentroidsL0[c0u * 3 + 2] + clusterCentroidsL0[c0v * 3 + 2]) * 0.5;
+          ctrl[e * 3] = mx * (1 - beta) + cx * beta;
+          ctrl[e * 3 + 1] = my * (1 - beta) + cy * beta;
+          ctrl[e * 3 + 2] = mz * (1 - beta) + cz * beta;
+        } else {
+          // Tracto inter-campo: agrupado hacia centroides L1 + desplazamiento radial hacia afuera
+          const beta = 0.62;
+          const cx = (clusterCentroidsL1[c1u * 3] + clusterCentroidsL1[c1v * 3]) * 0.5;
+          const cy = (clusterCentroidsL1[c1u * 3 + 1] + clusterCentroidsL1[c1v * 3 + 1]) * 0.5;
+          const cz = (clusterCentroidsL1[c1u * 3 + 2] + clusterCentroidsL1[c1v * 3 + 2]) * 0.5;
+          const rx = mx - vcX, ry = my - vcY, rz = mz - vcZ;
+          const rLen = Math.hypot(rx, ry, rz) + 1e-4;
+          const hVoid = 18.0 * (1.0 - w * 0.5);
+          ctrl[e * 3] = mx * (1 - beta) + cx * beta + (rx / rLen) * hVoid;
+          ctrl[e * 3 + 1] = my * (1 - beta) + cy * beta + (ry / rLen) * hVoid;
+          ctrl[e * 3 + 2] = mz * (1 - beta) + cz * beta + (rz / rLen) * hVoid;
+        }
+      }
+      return ctrl;
+    }
+
+    /* =========================================================================
+     * PASO DE SIMULACIÓN: LINLOG + BARNES-HUT 3D + SWING/TRACTION + ASIMETRÍA
+     * ========================================================================= */
+    function stepPhysics(st) {
+      const {
+        totalNodes, realCount, edgeCount, positions, prevPositions, forces, prevForces,
+        masses, nodeFlags, temp, edgeSources, edgeTargets, edgeWeights, edgeKind,
+        clusterL1, clusterCentroidsL1, octree, config
+      } = st;
+
+      forces.fill(0);
+      octree.build(positions, masses, nodeFlags, totalNodes);
+
+      const ka = config.ka;
+      const kr = config.kr;
+      const kg = 0.18;
+      const kTax = config.ktax;
+      const epsR2 = 1.8 * 1.8;
+      const theta = st.tick < 60 ? Math.max(config.theta, 1.05) : config.theta;
+
+      // 1. Repulsión Barnes-Hut 3D sobre nodos reales
+      for (let i = 0; i < realCount; i++) {
+        if (temp[i] <= 0) continue;
+        octree.computeRepulsion(i, positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2], masses[i], kr, epsR2, theta, forces);
+      }
+
+      // 2. Atracción LinLog sobre aristas reales
+      for (let e = 0; e < edgeCount; e++) {
+        if (edgeKind[e] === EdgeKind.FUTURE_GHOST) continue;
+        const u = edgeSources[e], v = edgeTargets[e], w = edgeWeights[e];
+        const dx = positions[v * 3] - positions[u * 3];
+        const dy = positions[v * 3 + 1] - positions[u * 3 + 1];
+        const dz = positions[v * 3 + 2] - positions[u * 3 + 2];
+        const d = Math.hypot(dx, dy, dz);
+        const factor = ka * w * (Math.log1p(d) / (d + 1e-4));
+        const fx = dx * factor, fy = dy * factor, fz = dz * factor;
+        forces[u * 3] += fx; forces[u * 3 + 1] += fy; forces[u * 3 + 2] += fz;
+        forces[v * 3] -= fx; forces[v * 3 + 1] -= fy; forces[v * 3 + 2] -= fz;
+      }
+
+      // 3. Gravedad central acotada + Sesgo opcional k_tax + Anclaje elástico incremental
+      const kAnchor = st.isIncremental ? 0.45 : 0.0;
+      const migThresh = 42.0;
+
+      let totalSwing = 0, totalTraction = 0;
+      for (let i = 0; i < realCount; i++) {
+        const px = positions[i * 3], py = positions[i * 3 + 1], pz = positions[i * 3 + 2];
+        const r = Math.hypot(px, py, pz);
+        const gMag = (kg * masses[i]) / (r + 12.0);
+        forces[i * 3] -= px * gMag;
+        forces[i * 3 + 1] -= py * gMag;
+        forces[i * 3 + 2] -= pz * gMag;
+
+        if (kTax > 0) {
+          const c = clusterL1[i];
+          forces[i * 3] += (clusterCentroidsL1[c * 3] - px) * kTax;
+          forces[i * 3 + 1] += (clusterCentroidsL1[c * 3 + 1] - py) * kTax;
+          forces[i * 3 + 2] += (clusterCentroidsL1[c * 3 + 2] - pz) * kTax;
+        }
+
+        if (kAnchor > 0 && temp[i] > 0 && temp[i] < 0.99) {
+          const fUnanchored = Math.hypot(forces[i * 3], forces[i * 3 + 1], forces[i * 3 + 2]);
+          if (fUnanchored > migThresh) {
+            temp[i] = Math.max(temp[i], 0.75); // Recalentamiento automático para migración legítima
+          } else {
+            const aStr = kAnchor * (1.0 - temp[i]);
+            forces[i * 3] -= (px - prevPositions[i * 3]) * aStr;
+            forces[i * 3 + 1] -= (py - prevPositions[i * 3 + 1]) * aStr;
+            forces[i * 3 + 2] -= (pz - prevPositions[i * 3 + 2]) * aStr;
+          }
+        }
+
+        const fx = forces[i * 3], fy = forces[i * 3 + 1], fz = forces[i * 3 + 2];
+        const pfx = prevForces[i * 3], pfy = prevForces[i * 3 + 1], pfz = prevForces[i * 3 + 2];
+        const sw = Math.hypot(fx - pfx, fy - pfy, fz - pfz);
+        const tr = 0.5 * Math.hypot(fx + pfx, fy + pfy, fz + pfz);
+        totalSwing += masses[i] * sw;
+        totalTraction += masses[i] * tr;
+      }
+
+      // 4. Integrador adaptativo Swing / Traction (ForceAtlas2)
+      const targetSpeed = totalTraction / (totalSwing + 1e-4);
+      st.globalSpeed = Math.min(1.5 * st.globalSpeed, Math.min(4.0, Math.max(0.05, targetSpeed)));
+
+      let energySum = 0, maxDisp = 0;
+      const maxD = 8.0;
+
+      for (let i = 0; i < realCount; i++) {
+        if ((nodeFlags[i] & NodeFlag.PINNED) || temp[i] <= 0) continue;
+        const fx = forces[i * 3], fy = forces[i * 3 + 1], fz = forces[i * 3 + 2];
+        const sw = Math.hypot(fx - prevForces[i * 3], fy - prevForces[i * 3 + 1], fz - prevForces[i * 3 + 2]);
+        const eta = (st.globalSpeed / (1.0 + st.globalSpeed * Math.sqrt(sw))) * temp[i];
+
+        let dx = fx * eta, dy = fy * eta, dz = fz * eta;
+        const d = Math.hypot(dx, dy, dz);
+        if (d > maxD) { const sc = maxD / d; dx *= sc; dy *= sc; dz *= sc; }
+
+        positions[i * 3] += dx;
+        positions[i * 3 + 1] += dy;
+        positions[i * 3 + 2] += dz;
+
+        const d2 = dx * dx + dy * dy + dz * dz;
+        energySum += d2;
+        if (d > maxDisp) maxDisp = d;
+
+        prevForces[i * 3] = fx; prevForces[i * 3 + 1] = fy; prevForces[i * 3 + 2] = fz;
+        if (!st.isIncremental) temp[i] *= 0.988;
+        else temp[i] *= 0.965;
+      }
+
+      // 5. Enjambre exterior estrictamente asimétrico (Conceptos Futuros [[?]])
+      updateCentroids(st);
+      const vcX = st.vaultCenter[0], vcY = st.vaultCenter[1], vcZ = st.vaultCenter[2];
+      // Radio R95 aproximado
+      let rSum = 0;
+      for (let i = 0; i < realCount; i++) {
+        rSum += Math.hypot(positions[i * 3] - vcX, positions[i * 3 + 1] - vcY, positions[i * 3 + 2] - vcZ);
+      }
+      const rExt = Math.max(120, (rSum / Math.max(1, realCount)) * 1.95);
+      const swarmCenterX = vcX + rExt, swarmCenterY = vcY + rExt * 0.25, swarmCenterZ = vcZ - rExt * 0.15;
+
+      for (let f = realCount; f < totalNodes; f++) {
+        if (nodeFlags[f] & NodeFlag.PINNED) continue;
+        // Dirección media de invocadores reales
+        let ux = 0, uy = 0, uz = 0;
+        for (let k = st.adjOffsets[f]; k < st.adjOffsets[f + 1]; k++) {
+          const inv = st.adjNeighbors[k];
+          ux += positions[inv * 3] - vcX;
+          uy += positions[inv * 3 + 1] - vcY;
+          uz += positions[inv * 3 + 2] - vcZ;
+        }
+        const uLen = Math.hypot(ux, uy, uz) + 1e-4;
+        const tx = swarmCenterX + (ux / uLen) * 28.0;
+        const ty = swarmCenterY + (uy / uLen) * 22.0;
+        const tz = swarmCenterZ + (uz / uLen) * 24.0;
+        positions[f * 3] += (tx - positions[f * 3]) * 0.12;
+        positions[f * 3 + 1] += (ty - positions[f * 3 + 1]) * 0.12;
+        positions[f * 3 + 2] += (tz - positions[f * 3 + 2]) * 0.12;
+      }
+
+      st.tick++;
+      const meanEnergy = energySum / Math.max(1, realCount);
+      if (meanEnergy < 1e-3 && maxDisp < 0.04) st.calmTicks++;
+      else st.calmTicks = 0;
+
+      if (st.calmTicks >= 12 || st.tick >= st.maxTicks) {
+        st.state = 'settled';
+      } else if (st.tick > st.maxTicks * 0.65) {
+        st.state = 'cooling';
+      } else {
+        st.state = 'running';
+      }
+      return { energy: meanEnergy, maxDisp };
+    }
+
+    /* =========================================================================
+     * AUDITORÍA TOPOLÓGICA (Q, SPEARMAN RHO, RECALL@10 CON OCTREE, H_SEP)
+     * ========================================================================= */
+    function runTopologicalAudit(st) {
+      const t0 = performance.now();
+      const { realCount, positions, realAdjOffsets, realAdjNeighbors, realAdjWeights, masses, octree } = st;
+
+      // Asegurar Octree actualizado
+      octree.build(positions, masses, st.nodeFlags, st.totalNodes);
+
+      // 1. Spearman rho: 48 landmarks estratificados + BFS/Dijkstra ponderado aproximado
+      const S = Math.min(48, realCount);
+      const stepL = Math.max(1, Math.floor(realCount / S));
+      const gDists = [];
+      const eDists = [];
+      const distArr = new Float32Array(realCount);
+      const qArr = new Int32Array(realCount);
+
+      for (let s = 0; s < S; s++) {
+        const src = (s * stepL) % realCount;
+        distArr.fill(-1);
+        let qH = 0, qT = 0;
+        distArr[src] = 0;
+        qArr[qT++] = src;
+
+        while (qH < qT) {
+          const u = qArr[qH++];
+          const du = distArr[u];
+          if (du > 8.0) continue;
+          for (let k = realAdjOffsets[u]; k < realAdjOffsets[u + 1]; k++) {
+            const v = realAdjNeighbors[k];
+            if (distArr[v] < 0) {
+              distArr[v] = du + 1.0 / (realAdjWeights[k] + 0.05);
+              qArr[qT++] = v;
+            }
+          }
+        }
+
+        const sx = positions[src * 3], sy = positions[src * 3 + 1], sz = positions[src * 3 + 2];
+        const sampleStride = Math.max(1, Math.floor(realCount / 125));
+        for (let v = s; v < realCount; v += sampleStride) {
+          if (v === src || distArr[v] <= 0) continue;
+          gDists.push(distArr[v]);
+          eDists.push(Math.hypot(positions[v * 3] - sx, positions[v * 3 + 1] - sy, positions[v * 3 + 2] - sz));
+        }
+      }
+
+      const spearman = (a, b) => {
+        const n = a.length;
+        if (n < 10) return 0;
+        const toRanks = (arr) => {
+          const idx = Array.from({ length: n }, (_, i) => i).sort((i, j) => arr[i] - arr[j]);
+          const r = new Float32Array(n);
+          for (let i = 0; i < n; i++) r[idx[i]] = i + 1;
+          return r;
+        };
+        const ra = toRanks(a), rb = toRanks(b);
+        let d2Sum = 0;
+        for (let i = 0; i < n; i++) { const d = ra[i] - rb[i]; d2Sum += d * d; }
+        return 1 - (6 * d2Sum) / (n * (n * n - 1));
+      };
+      const spearmanRho = Math.max(-1, Math.min(1, spearman(gDists, eDists)));
+
+      // 2. Recall@10 reutilizando el Octree 3D sobre 300 nodos muestreados
+      const Knn = 10;
+      const outIdx = new Int32Array(Knn);
+      const outD2 = new Float32Array(Knn);
+      const sampleLoc = Math.min(300, realCount);
+      const strideLoc = Math.max(1, Math.floor(realCount / sampleLoc));
+      let recallSum = 0, recallCnt = 0;
+      const hopSet = new Set();
+
+      for (let i = 0; i < realCount; i += strideLoc) {
+        if (realAdjOffsets[i] === realAdjOffsets[i + 1]) continue;
+        hopSet.clear();
+        for (let k = realAdjOffsets[i]; k < realAdjOffsets[i + 1]; k++) {
+          const v = realAdjNeighbors[k];
+          hopSet.add(v);
+          for (let k2 = realAdjOffsets[v]; k2 < realAdjOffsets[v + 1]; k2++) {
+            hopSet.add(realAdjNeighbors[k2]);
+          }
+        }
+        const found = octree.findKNearest(i, positions, Knn, outIdx, outD2);
+        let hits = 0;
+        for (let j = 0; j < found; j++) if (hopSet.has(outIdx[j])) hits++;
+        recallSum += hits / Math.max(1, Math.min(Knn, hopSet.size));
+        recallCnt++;
+      }
+      const recallAt10 = recallCnt > 0 ? recallSum / recallCnt : 0;
+
+      // 3. Separación de Hubs H_sep (Top-2% hubs / radio mediano R50)
+      const vc = st.vaultCenter;
+      const radiiList = new Float32Array(realCount);
+      for (let i = 0; i < realCount; i++) {
+        radiiList[i] = Math.hypot(positions[i * 3] - vc[0], positions[i * 3 + 1] - vc[1], positions[i * 3 + 2] - vc[2]);
+      }
+      radiiList.sort();
+      const R50 = radiiList[Math.floor(realCount * 0.5)] || 1;
+
+      const hubCount = Math.max(4, Math.floor(realCount * 0.02));
+      const byMass = Array.from({ length: realCount }, (_, i) => i).sort((a, b) => masses[b] - masses[a]).slice(0, hubCount);
+      let minDistSum = 0;
+      for (let a = 0; a < byMass.length; a++) {
+        const ia = byMass[a];
+        let minD = Infinity;
+        for (let b = 0; b < byMass.length; b++) {
+          if (a === b) continue;
+          const ib = byMass[b];
+          const d = Math.hypot(positions[ia * 3] - positions[ib * 3], positions[ia * 3 + 1] - positions[ib * 3 + 1], positions[ia * 3 + 2] - positions[ib * 3 + 2]);
+          if (d < minD) minD = d;
+        }
+        minDistSum += minD;
+      }
+      const hubSeparation = (minDistSum / byMass.length) / R50;
+
+      return {
+        modularityQ: st.modularityQ,
+        spearmanRho,
+        recallAt10,
+        hubSeparation,
+        computeMs: Math.round(performance.now() - t0),
+      };
+    }
+
+    /* =========================================================================
+     * EVOLUCIÓN INCREMENTAL (+50 NOTAS NUEVAS SIN DESTRUIR MAPA MENTAL)
+     * ========================================================================= */
+    function injectIncrementalNotes(st, addCount) {
+      const rng = createRng((Date.now() & 0xffffffff) ^ st.totalNodes);
+      const oldTotal = st.totalNodes;
+      const oldReal = st.realCount;
+      const futureCount = oldTotal - oldReal;
+      const newReal = oldReal + addCount;
+      const newTotal = oldTotal + addCount;
+
+      // Expandir buffers manteniendo nodos reales [0..newReal-1] y futuros al final [newReal..newTotal-1]
+      const positions = new Float32Array(newTotal * 3);
+      const prevPositions = new Float32Array(newTotal * 3);
+      const infoDensity = new Float32Array(newTotal);
+      const nodeFlags = new Uint8Array(newTotal);
+      const labels = new Array(newTotal);
+      const clusterL1 = new Uint32Array(newTotal);
+
+      // Copiar reales existentes
+      positions.set(st.positions.subarray(0, oldReal * 3), 0);
+      prevPositions.set(st.positions.subarray(0, oldReal * 3), 0);
+      infoDensity.set(st.infoDensity.subarray(0, oldReal), 0);
+      nodeFlags.set(st.nodeFlags.subarray(0, oldReal), 0);
+      clusterL1.set(st.clusterL1.subarray(0, oldReal), 0);
+      for (let i = 0; i < oldReal; i++) {
+        nodeFlags[i] &= ~NodeFlag.NEWLY_INJECTED;
+        labels[i] = st.labels[i];
+      }
+
+      // Mover futuros al nuevo final
+      for (let f = 0; f < futureCount; f++) {
+        const src = oldReal + f, dst = newReal + f;
+        positions[dst * 3] = st.positions[src * 3];
+        positions[dst * 3 + 1] = st.positions[src * 3 + 1];
+        positions[dst * 3 + 2] = st.positions[src * 3 + 2];
+        prevPositions[dst * 3] = positions[dst * 3];
+        prevPositions[dst * 3 + 1] = positions[dst * 3 + 1];
+        prevPositions[dst * 3 + 2] = positions[dst * 3 + 2];
+        infoDensity[dst] = st.infoDensity[src];
+        nodeFlags[dst] = st.nodeFlags[src];
+        clusterL1[dst] = 15;
+        labels[dst] = st.labels[src];
+      }
+
+      // Remapear aristas existentes (índices >= oldReal se desplazan +addCount)
+      const newEdges = [];
+      for (let e = 0; e < st.edgeCount; e++) {
+        let u = st.edgeSources[e], v = st.edgeTargets[e];
+        if (u >= oldReal) u += addCount;
+        if (v >= oldReal) v += addCount;
+        newEdges.push({ u, v, w: st.edgeWeights[e], kind: st.edgeKind[e] });
+      }
+
+      // Crear 50 notas nuevas: mezcla de intrazona, puentes entre 2 zonas y huérfanas
+      const modifiedSet = new Set();
+      for (let k = 0; k < addCount; k++) {
+        const idx = oldReal + k;
+        nodeFlags[idx] = NodeFlag.NEWLY_INJECTED;
+        infoDensity[idx] = 0.25 + rng() * 0.55;
+        labels[idx] = `Nueva Nota #${idx + 1}`;
+        modifiedSet.add(idx);
+
+        const role = rng();
+        const neighbors = [];
+        if (role < 0.65) {
+          // Ligada a 1 zona
+          const anchor = Math.floor(rng() * oldReal);
+          neighbors.push({ v: anchor, w: 0.72 + rng() * 0.22 });
+          if (st.realAdjOffsets[anchor + 1] > st.realAdjOffsets[anchor]) {
+            const v2 = st.realAdjNeighbors[st.realAdjOffsets[anchor]];
+            neighbors.push({ v: v2, w: 0.55 + rng() * 0.25 });
+          }
+          clusterL1[idx] = clusterL1[anchor];
+        } else if (role < 0.88) {
+          // Puente entre 2 zonas
+          const a = Math.floor(rng() * oldReal);
+          const b = Math.floor(rng() * oldReal);
+          neighbors.push({ v: a, w: 0.62 }, { v: b, w: 0.58 });
+          nodeFlags[idx] |= NodeFlag.BRIDGE;
+          clusterL1[idx] = clusterL1[a];
+        } else {
+          // Huérfana periférica
+          nodeFlags[idx] |= NodeFlag.PERIPHERAL;
+          clusterL1[idx] = Math.floor(rng() * st.countL1);
+        }
+
+        // Inicializar en baricentro ponderado de vecinos + pequeño jitter
+        if (neighbors.length > 0) {
+          let bx = 0, by = 0, bz = 0, wSum = 0;
+          for (const nb of neighbors) {
+            bx += positions[nb.v * 3] * nb.w;
+            by += positions[nb.v * 3 + 1] * nb.w;
+            bz += positions[nb.v * 3 + 2] * nb.w;
+            wSum += nb.w;
+            newEdges.push({ u: idx, v: nb.v, w: nb.w, kind: EdgeKind.EXPLICIT });
+            modifiedSet.add(nb.v);
+          }
+          positions[idx * 3] = bx / wSum + (rng() - 0.5) * 3.0;
+          positions[idx * 3 + 1] = by / wSum + (rng() - 0.5) * 3.0;
+          positions[idx * 3 + 2] = bz / wSum + (rng() - 0.5) * 3.0;
+        } else {
+          const c = clusterL1[idx];
+          const cx = st.clusterCentroidsL1[c * 3], cy = st.clusterCentroidsL1[c * 3 + 1], cz = st.clusterCentroidsL1[c * 3 + 2];
+          positions[idx * 3] = cx + (rng() - 0.5) * 55;
+          positions[idx * 3 + 1] = cy + (rng() - 0.5) * 55;
+          positions[idx * 3 + 2] = cz + (rng() - 0.5) * 55;
+        }
+        prevPositions[idx * 3] = positions[idx * 3];
+        prevPositions[idx * 3 + 1] = positions[idx * 3 + 1];
+        prevPositions[idx * 3 + 2] = positions[idx * 3 + 2];
+      }
+
+      newEdges.sort((a, b) => b.w - a.w);
+      const edgeCount = newEdges.length;
+      const edgeSources = new Uint32Array(edgeCount);
+      const edgeTargets = new Uint32Array(edgeCount);
+      const edgeWeights = new Float32Array(edgeCount);
+      const edgeKind = new Uint8Array(edgeCount);
+      for (let e = 0; e < edgeCount; e++) {
+        edgeSources[e] = newEdges[e].u; edgeTargets[e] = newEdges[e].v;
+        edgeWeights[e] = newEdges[e].w; edgeKind[e] = newEdges[e].kind;
+      }
+
+      st.totalNodes = newTotal; st.realCount = newReal; st.edgeCount = edgeCount;
+      st.positions = positions; st.prevPositions = prevPositions;
+      st.infoDensity = infoDensity; st.nodeFlags = nodeFlags; st.labels = labels;
+      st.clusterL1 = clusterL1;
+      st.edgeSources = edgeSources; st.edgeTargets = edgeTargets;
+      st.edgeWeights = edgeWeights; st.edgeKind = edgeKind;
+
+      buildCSRAndMasses(st);
+
+      // Mapa de temperatura incremental T_i (nuevas=1.0, 1-hop=0.45, 2-hop=0.15, establecidas=0.02, PINNED=0.0)
+      const temp = new Float32Array(newTotal).fill(0.02);
+      for (const idx of modifiedSet) temp[idx] = idx >= oldReal ? 1.0 : 0.45;
+      for (const idx of modifiedSet) {
+        if (idx >= newReal) continue;
+        for (let k = st.realAdjOffsets[idx]; k < st.realAdjOffsets[idx + 1]; k++) {
+          const v = st.realAdjNeighbors[k];
+          if (temp[v] < 0.15) temp[v] = 0.15;
+        }
+      }
+      for (let i = 0; i < newTotal; i++) if (nodeFlags[i] & NodeFlag.PINNED) temp[i] = 0.0;
+
+      st.temp = temp;
+      st.forces = new Float32Array(newTotal * 3);
+      st.prevForces = new Float32Array(newTotal * 3);
+      st.octree = new FlatOctreePool(Math.max(4096, Math.ceil(newTotal * 2.8)));
+      st.tick = 0;
+      st.maxTicks = 70;
+      st.calmTicks = 0;
+      st.isIncremental = true;
+      st.globalSpeed = 0.6;
+      st.state = 'running';
+
+      updateCentroids(st);
+      st.edgeControlPoints = computeHEB(st);
+    }
+
+    function stopLoop() {
+      if (timerId !== null) { clearTimeout(timerId); timerId = null; }
+    }
+
+    function sendFullDataset(type) {
+      const posCopy = new Float32Array(sim.positions);
+      const ctrlCopy = new Float32Array(sim.edgeControlPoints);
+      const centCopy = new Float32Array(sim.clusterCentroidsL1);
+      const colCopy = new Float32Array(sim.clusterColorsRgb);
+      self.postMessage({
+        type,
+        totalNodes: sim.totalNodes,
+        realCount: sim.realCount,
+        edgeCount: sim.edgeCount,
+        countL1: sim.countL1,
+        modularityQ: sim.modularityQ,
+        labels: sim.labels,
+        positions: posCopy,
+        edgeSources: new Uint32Array(sim.edgeSources),
+        edgeTargets: new Uint32Array(sim.edgeTargets),
+        edgeWeights: new Float32Array(sim.edgeWeights),
+        edgeKind: new Uint8Array(sim.edgeKind),
+        edgeControlPoints: ctrlCopy,
+        clusterL1: new Uint32Array(sim.clusterL1),
+        clusterColorsRgb: colCopy,
+        clusterCentroidsL1: centCopy,
+        masses: new Float32Array(sim.masses),
+        radii: new Float32Array(sim.radii),
+        nodeFlags: new Uint8Array(sim.nodeFlags),
+        temp: new Float32Array(sim.temp),
+        degCount: new Uint32Array(sim.degCount),
+        adjOffsets: new Uint32Array(sim.adjOffsets),
+        adjNeighbors: new Uint32Array(sim.adjNeighbors),
+        adjEdgeIdx: new Uint32Array(sim.adjEdgeIdx),
+      }, [posCopy.buffer, ctrlCopy.buffer, centCopy.buffer, colCopy.buffer]);
+    }
+
+    function runLoop() {
+      stopLoop();
+      if (!sim || sim.state === 'settled') return;
+
+      const { energy, maxDisp } = stepPhysics(sim);
+      const posCopy = new Float32Array(sim.positions);
+      const centCopy = new Float32Array(sim.clusterCentroidsL1);
+      const needHeb = sim.state === 'settled' || sim.tick % 6 === 0;
+      let ctrlCopy = null;
+      const transfers = [posCopy.buffer, centCopy.buffer];
+      if (needHeb) {
+        sim.edgeControlPoints = computeHEB(sim);
+        ctrlCopy = new Float32Array(sim.edgeControlPoints);
+        transfers.push(ctrlCopy.buffer);
+      }
+
+      self.postMessage({
+        type: 'FRAME',
+        positions: posCopy,
+        clusterCentroidsL1: centCopy,
+        edgeControlPoints: ctrlCopy,
+        temp: new Float32Array(sim.temp),
+        energy,
+        maxDisp,
+        tick: sim.tick,
+        state: sim.state,
+      }, transfers);
+
+      if (sim.state === 'settled') {
+        const audit = runTopologicalAudit(sim);
+        self.postMessage({ type: 'AUDIT', audit });
+        stopLoop();
+      } else {
+        timerId = setTimeout(runLoop, 16);
+      }
+    }
+
+    self.onmessage = (e) => {
+      const msg = e.data;
+      if (msg.type === 'INIT') {
+        stopLoop();
+        sim = buildOrganicCorpus(msg.scale, msg.seed, msg.config);
+        sendFullDataset('INIT_READY');
+        runLoop();
+      } else if (msg.type === 'CHAOS') {
+        if (!sim) return;
+        stopLoop();
+        const rng = createRng((Date.now() & 0xffffffff) ^ sim.totalNodes);
+        for (let i = 0; i < sim.realCount; i++) {
+          if (sim.nodeFlags[i] & NodeFlag.PINNED) continue;
+          const u = rng() * 2 - 1, th = rng() * Math.PI * 2, rp = Math.sqrt(Math.max(0, 1 - u * u));
+          const r = 110 * Math.cbrt(rng());
+          sim.positions[i * 3] = Math.cos(th) * rp * r;
+          sim.positions[i * 3 + 1] = u * r;
+          sim.positions[i * 3 + 2] = Math.sin(th) * rp * r;
+          sim.temp[i] = 1.0;
+        }
+        sim.prevForces.fill(0);
+        sim.tick = 0; sim.maxTicks = 280; sim.calmTicks = 0; sim.isIncremental = false;
+        sim.globalSpeed = 0.8; sim.state = 'running';
+        runLoop();
+      } else if (msg.type === 'RELAX') {
+        if (!sim) return;
+        stopLoop();
+        for (let i = 0; i < sim.realCount; i++) {
+          if (!(sim.nodeFlags[i] & NodeFlag.PINNED)) sim.temp[i] = Math.max(sim.temp[i], 0.55);
+        }
+        sim.tick = 0; sim.maxTicks = 110; sim.calmTicks = 0; sim.isIncremental = false;
+        sim.state = 'running';
+        runLoop();
+      } else if (msg.type === 'INJECT') {
+        if (!sim) return;
+        stopLoop();
+        injectIncrementalNotes(sim, msg.count || 50);
+        sendFullDataset('INJECT_READY');
+        runLoop();
+      } else if (msg.type === 'UPDATE_CONFIG') {
+        if (!sim) return;
+        const gammaChanged = Math.abs(sim.config.gamma1 - msg.config.gamma1) > 0.001;
+        sim.config = { ...sim.config, ...msg.config };
+        if (gammaChanged) {
+          const rng = createRng((sim.seed + 1337) >>> 0);
+          const leiden = runHierarchicalLeiden(sim.realCount, sim.realAdjOffsets, sim.realAdjNeighbors, sim.realAdjWeights, sim.config.gamma1, 1.60, rng);
+          sim.clusterL0 = leiden.clusterL0; sim.countL0 = leiden.countL0;
+          for (let i = 0; i < sim.realCount; i++) sim.clusterL1[i] = leiden.clusterL1[i];
+          sim.countL1 = leiden.countL1; sim.modularityQ = leiden.Q;
+          sim.clusterColorsRgb = computeOklchPalette(sim.countL1, sim.realCount, leiden.clusterL1, sim.realAdjOffsets, sim.realAdjNeighbors, sim.realAdjWeights);
+          updateCentroids(sim);
+          sim.edgeControlPoints = computeHEB(sim);
+          sendFullDataset('INIT_READY');
+          const audit = runTopologicalAudit(sim);
+          self.postMessage({ type: 'AUDIT', audit });
+        }
+      } else if (msg.type === 'SET_PIN') {
+        if (!sim) return;
+        const i = msg.nodeIndex;
+        if (msg.pinned) { sim.nodeFlags[i] |= NodeFlag.PINNED; sim.temp[i] = 0.0; }
+        else { sim.nodeFlags[i] &= ~NodeFlag.PINNED; sim.temp[i] = 0.35; }
+      } else if (msg.type === 'AUDIT') {
+        if (!sim) return;
+        const audit = runTopologicalAudit(sim);
+        self.postMessage({ type: 'AUDIT', audit });
+      }
+    };
+  </script>
+
+  <!-- =========================================================================
+       HILO PRINCIPAL: RENDER WEBGL2 + NAVEGACIÓN INTERNA + ETIQUETAS SEMÁNTICAS + UI
+       ========================================================================= -->
+  <script>
+    (() => {
+      'use strict';
+
+      const NodeFlag = {
+        NONE: 0, PINNED: 1 << 0, FOCUSED: 1 << 1, NEIGHBOR: 1 << 2,
+        HUB: 1 << 3, BRIDGE: 1 << 4, PERIPHERAL: 1 << 5, FUTURE: 1 << 6, NEWLY_INJECTED: 1 << 7,
+      };
+
+      const SPHERE_STYLES = [
+        { id: 0, short: 'Vidrio', name: 'Vidrio luminiscente', iconBg: 'radial-gradient(circle at 35% 35%, #e0f2fe 0%, #38bdf8 60%, #0c4a6e 100%)' },
+        { id: 1, short: 'Luz',    name: 'Punto de luz',        iconBg: 'radial-gradient(circle, #ffffff 0%, #38bdf8 50%, rgba(56,189,248,0) 100%)' },
+        { id: 2, short: 'Blanco', name: 'Punto blanco',        iconBg: '#ffffff' },
+        { id: 3, short: 'Anillo', name: 'Anillo de cristal',   iconBg: 'transparent' },
+        { id: 4, short: 'Mate',   name: 'Esfera mate',         iconBg: '#38bdf8' },
+      ];
+
+      function buildMatCapAtlasCanvas() {
+        const size = 256, half = 128;
+        const canvas = document.createElement('canvas');
+        canvas.width = size; canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#000'; ctx.fillRect(0, 0, size, size);
+        const drawQ = (ox, oy, fn) => {
+          const cx = ox + half * 0.5, cy = oy + half * 0.5, R = half * 0.46;
+          ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, half * 0.49, 0, Math.PI * 2); ctx.clip();
+          fn(cx, cy, R); ctx.restore();
+        };
+        drawQ(0, 0, (cx, cy, R) => {
+          const g = ctx.createRadialGradient(cx, cy, R * 0.05, cx, cy, R);
+          g.addColorStop(0.0, 'rgba(255,255,255,0.92)'); g.addColorStop(0.24, 'rgba(175,200,225,0.52)');
+          g.addColorStop(0.48, 'rgba(40,50,66,0.95)'); g.addColorStop(0.82, 'rgba(72,92,118,0.96)');
+          g.addColorStop(0.94, 'rgba(225,240,255,0.96)'); g.addColorStop(1.0, 'rgba(255,255,255,0)');
+          ctx.fillStyle = g; ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+        });
+        drawQ(half, 0, (cx, cy, R) => {
+          const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+          g.addColorStop(0.0, 'rgba(255,255,255,0.92)'); g.addColorStop(0.35, 'rgba(215,232,248,0.78)');
+          g.addColorStop(0.75, 'rgba(135,165,195,0.68)'); g.addColorStop(0.92, 'rgba(220,240,255,0.85)');
+          g.addColorStop(1.0, 'rgba(255,255,255,0)');
+          ctx.fillStyle = g; ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+        });
+        drawQ(0, half, (cx, cy, R) => {
+          const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+          g.addColorStop(0.0, 'rgba(255,255,255,0.95)'); g.addColorStop(0.30, 'rgba(210,235,255,0.72)');
+          g.addColorStop(0.60, 'rgba(105,138,172,0.56)'); g.addColorStop(0.86, 'rgba(235,248,255,0.94)');
+          g.addColorStop(1.0, 'rgba(255,255,255,0)');
+          ctx.fillStyle = g; ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+        });
+        drawQ(half, half, (cx, cy, R) => {
+          ctx.strokeStyle = 'rgba(205,238,255,0.85)'; ctx.lineWidth = 4.6;
+          ctx.beginPath(); ctx.arc(cx, cy, R * 0.78, 0, Math.PI * 2); ctx.stroke();
+        });
+        return canvas;
+      }
+
+      const Mat4 = {
+        create() { return new Float32Array(16); },
+        perspective(out, fovyRad, aspect, near, far) {
+          const f = 1.0 / Math.tan(fovyRad * 0.5);
+          out.fill(0); out[0] = f / aspect; out[5] = f;
+          out[10] = (far + near) / (near - far); out[11] = -1;
+          out[14] = (2 * far * near) / (near - far);
+          return out;
+        },
+        lookAt(out, eye, target, up) {
+          let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+          let len = Math.hypot(zx, zy, zz) || 1; zx /= len; zy /= len; zz /= len;
+          let xx = up[1] * zz - up[2] * zy, xy = up[2] * zx - up[0] * zz, xz = up[0] * zy - up[1] * zx;
+          len = Math.hypot(xx, xy, xz) || 1; xx /= len; xy /= len; xz /= len;
+          const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+          out[0] = xx; out[1] = yx; out[2] = zx; out[3] = 0;
+          out[4] = xy; out[5] = yy; out[6] = zy; out[7] = 0;
+          out[8] = xz; out[9] = yz; out[10] = zz; out[11] = 0;
+          out[12] = -(xx * eye[0] + xy * eye[1] + xz * eye[2]);
+          out[13] = -(yx * eye[0] + yy * eye[1] + yz * eye[2]);
+          out[14] = -(zx * eye[0] + zy * eye[1] + zz * eye[2]);
+          out[15] = 1;
+          return out;
+        },
+        multiply(out, a, b) {
+          for (let col = 0; col < 4; col++) {
+            const b0 = b[col * 4], b1 = b[col * 4 + 1], b2 = b[col * 4 + 2], b3 = b[col * 4 + 3];
+            out[col * 4] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
+            out[col * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
+            out[col * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
+            out[col * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
+          }
+          return out;
+        },
+        project(mvp, x, y, z, w, h, out) {
+          const cx = mvp[0] * x + mvp[4] * y + mvp[8] * z + mvp[12];
+          const cy = mvp[1] * x + mvp[5] * y + mvp[9] * z + mvp[13];
+          const cz = mvp[2] * x + mvp[6] * y + mvp[10] * z + mvp[14];
+          const cw = mvp[3] * x + mvp[7] * y + mvp[11] * z + mvp[15];
+          if (cw <= 0.05) return false;
+          const ndcX = cx / cw, ndcY = cy / cw, ndcZ = cz / cw;
+          if (ndcZ < -1 || ndcZ > 1) return false;
+          out[0] = (ndcX * 0.5 + 0.5) * w;
+          out[1] = (1 - (ndcY * 0.5 + 0.5)) * h;
+          out[2] = cw;
+          return true;
+        },
+      };
+
+      const COMMON_GLSL = `
+        vec3 boostSat(vec3 c, float sat) {
+          float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+          return clamp(mix(vec3(luma), c, sat), 0.0, 1.0);
+        }
+        vec3 breathe(vec3 p, float t, float amp) {
+          if (amp <= 0.001) return vec3(0.0);
+          return vec3(
+            sin(t * 0.45 + p.x * 0.015),
+            cos(t * 0.38 + p.y * 0.015),
+            sin(t * 0.42 + p.z * 0.015)
+          ) * amp;
+        }
+        float computeFog(float dist, float density) {
+          if (density <= 0.001) return 1.0;
+          return clamp(exp(-pow(max(0.0, dist - 55.0) * density * 0.0042, 1.55)), 0.08, 1.0);
+        }
+      `;
+
+      const EDGE_VERTS = 7;
+
+      const EDGE_VS = `#version 300 es
+        precision highp float;
+        layout(location = 0) in vec3 aPosA;
+        layout(location = 1) in vec3 aPosB;
+        layout(location = 2) in vec3 aCtrl;
+        layout(location = 3) in float aClA;
+        layout(location = 4) in float aClB;
+        layout(location = 5) in float aWeight;
+        layout(location = 6) in float aKind;
+        layout(location = 7) in float aFocus;
+
+        uniform mat4 uViewProj;
+        uniform vec3 uCamPos;
+        uniform float uTime;
+        uniform float uBreathAmp;
+        uniform float uMinWeight;
+        uniform float uCurvature;
+        uniform float uRestBrightness;
+        uniform float uColorSat;
+        uniform float uOpacity;
+        uniform float uHasFocus;
+        uniform float uAdditiveMode;
+        uniform float uFogDensity;
+        uniform vec4 uClusterColor[16];
+        uniform float uClusterVis[16];
+
+        out vec3 vColor;
+        out float vAlpha;
+        out float vT;
+        out float vIsFuture;
+        out float vFog;
+
+        ${COMMON_GLSL}
+
+        void main() {
+          int cA = int(clamp(aClA + 0.5, 0.0, 15.0));
+          int cB = int(clamp(aClB + 0.5, 0.0, 15.0));
+          float vis = min(uClusterVis[cA], uClusterVis[cB]);
+          float isFut = step(1.5, aKind);
+
+          if (vis <= 0.01 || (isFut < 0.5 && aWeight < uMinWeight && uHasFocus < 0.5)) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            vAlpha = 0.0; vFog = 1.0; return;
+          }
+
+          float t = float(gl_VertexID) / float(${EDGE_VERTS - 1});
+          vec3 p0 = aPosA + breathe(aPosA, uTime, uBreathAmp);
+          vec3 p2 = aPosB + breathe(aPosB, uTime, uBreathAmp);
+          vec3 mid = (p0 + p2) * 0.5;
+          vec3 p1 = mix(mid, aCtrl + breathe(aCtrl, uTime, uBreathAmp * 0.5), uCurvature);
+
+          float u = 1.0 - t;
+          vec3 wp = u*u*p0 + 2.0*u*t*p1 + t*t*p2;
+          float camDist = distance(wp, uCamPos);
+          gl_Position = uViewProj * vec4(wp, 1.0);
+          vFog = computeFog(camDist, uFogDensity);
+
+          vec3 baseCol = boostSat(mix(uClusterColor[cA].rgb, uClusterColor[cB].rgb, t), uColorSat);
+          float fFac = uHasFocus > 0.5 ? aFocus : 1.0;
+          float bright = uHasFocus > 0.5
+            ? mix(uRestBrightness * 0.25, min(1.35, uRestBrightness * 2.4 + 0.35), fFac)
+            : uRestBrightness * mix(0.65, 1.15, aWeight);
+
+          vec3 col = baseCol * bright;
+          if (uAdditiveMode > 0.5) col = min(col, vec3(0.62));
+
+          float restAlpha = isFut > 0.5 ? 0.24 : mix(0.22, 0.48, pow(aWeight, 1.1)) * uOpacity;
+          if (uAdditiveMode > 0.5) restAlpha *= 0.55;
+          float alpha = uHasFocus > 0.5 ? mix(0.05, 0.90, fFac) * uOpacity : restAlpha;
+
+          vColor = col;
+          vAlpha = clamp(alpha * vis, 0.0, 0.96);
+          vT = t;
+          vIsFuture = isFut;
+        }
+      `;
+
+      const EDGE_FS = `#version 300 es
+        precision highp float;
+        in vec3 vColor; in float vAlpha; in float vT; in float vIsFuture; in float vFog;
+        out vec4 fragColor;
+        void main() {
+          float dash = vIsFuture > 0.5 ? smoothstep(0.38, 0.62, fract(vT * 12.0)) : 1.0;
+          float a = vAlpha * dash * vFog;
+          if (a <= 0.004) discard;
+          fragColor = vec4(vColor * vFog, a);
+        }
+      `;
+
+      const SPHERE_SHADE_GLSL = `
+        vec4 shadeSphere(
+          vec2 uv, float r2, vec3 tint, float bright, float alphaIn,
+          float style, float isHub, float isFut, float dist, float isFocused, float pinned, float injectPulse, sampler2D matCap
+        ) {
+          float r = sqrt(r2);
+          float z = sqrt(max(0.0, 1.0 - r2));
+          float ring = pinned > 0.5 ? exp(-pow((r - 0.89) / 0.065, 2.0)) : 0.0;
+          vec3 pinCol = vec3(1.0, 0.92, 0.55) * ring;
+          vec3 pulseCol = vec3(0.45, 0.95, 1.0) * injectPulse * exp(-r2 * 2.5);
+
+          if (style > 0.5 && style < 1.5) {
+            float core = exp(-r2 * (isHub > 0.5 ? 5.2 : 6.2));
+            float halo = exp(-r2 * 2.1) * 0.48;
+            vec3 col = mix(tint * bright * 1.35, vec3(1.0), core * 0.65) * (core + halo);
+            return vec4(col + pinCol + pulseCol, clamp((core + halo) * alphaIn + ring + injectPulse * 0.5, 0.0, 1.0));
+          }
+          if (style >= 1.5 && style < 2.5) {
+            float dotCore = 1.0 - smoothstep(0.0, isHub > 0.5 ? 0.58 : 0.46, r);
+            float microHalo = exp(-r2 * 7.5) * 0.35;
+            vec3 baseW = mix(vec3(0.96, 0.98, 1.0), tint * 1.45, max(isFocused, pinned) * 0.85);
+            vec3 col = baseW * (0.55 + bright * 0.75) * (dotCore + microHalo);
+            return vec4(col + pinCol + pulseCol, clamp((dotCore + microHalo) * alphaIn + ring + injectPulse * 0.5, 0.0, 1.0));
+          }
+          if (style >= 2.5 && style < 3.5) {
+            float fresnel = pow(1.0 - z, 3.0);
+            float rim = exp(-pow((r - 0.84) / 0.11, 2.0));
+            float hubCore = isHub > 0.5 ? exp(-r2 * 10.0) * 0.55 : 0.0;
+            float edgeAA = 1.0 - smoothstep(0.88, 1.0, r2);
+            vec3 col = tint * bright * (1.25 * rim + 0.65 * fresnel + hubCore * 1.4);
+            return vec4(col + pinCol + pulseCol, clamp((rim * 0.92 + fresnel * 0.25 + hubCore * 0.6) * edgeAA * alphaIn + ring, 0.0, 1.0));
+          }
+          if (style >= 3.5) {
+            float edgeAA = 1.0 - smoothstep(0.84, 1.0, r2);
+            vec3 col = tint * (0.76 + 0.24 * z) * (0.42 + bright * 0.88);
+            return vec4(col + pinCol + pulseCol, clamp(edgeAA * alphaIn + ring, 0.0, 1.0));
+          }
+
+          if (isHub < 0.5 && dist >= 280.0) {
+            float a = (1.0 - smoothstep(0.35, 1.0, r2)) * alphaIn;
+            return vec4(tint * bright * 1.1 + pinCol + pulseCol, clamp(a + ring, 0.0, 1.0));
+          }
+          float cell = isHub > 0.5 ? 0.0 : (isFut > 0.5 ? 3.0 : 1.0);
+          float qx = mod(cell, 2.0), qy = floor(cell * 0.5);
+          vec2 atlasUv = (vec2(qx, qy) + (uv * 0.47 + 0.5)) * 0.5;
+          vec4 mc = texture(matCap, atlasUv);
+          float edgeAA = 1.0 - smoothstep(0.86, 1.0, r2);
+
+          if (isHub > 0.5) {
+            float fresnel = pow(1.0 - z, 2.8);
+            vec3 darkGlass = mix(vec3(0.03, 0.04, 0.07), tint * bright * 1.35, mc.r * 0.78 + fresnel * 0.95);
+            return vec4(darkGlass + pinCol + pulseCol, clamp(edgeAA * alphaIn + ring, 0.0, 1.0));
+          }
+          return vec4(tint * mix(0.45, 1.25, mc.r) * bright + pinCol + pulseCol, clamp(mc.a * edgeAA * alphaIn + ring, 0.0, 1.0));
+        }
+      `;
+
+      const POINT_VS = `#version 300 es
+        precision highp float;
+        layout(location = 0) in vec3 aPos;
+        layout(location = 1) in float aRadius;
+        layout(location = 2) in float aCluster;
+        layout(location = 3) in float aFocus;
+        layout(location = 4) in float aFlags;
+
+        uniform mat4 uViewProj;
+        uniform vec3 uCamPos;
+        uniform float uProjScale;
+        uniform float uNodeSizeScale;
+        uniform float uTime;
+        uniform float uBreathAmp;
+        uniform float uRestBrightness;
+        uniform float uColorSat;
+        uniform float uOpacity;
+        uniform float uHasFocus;
+        uniform float uFogDensity;
+        uniform vec4 uClusterColor[16];
+        uniform float uClusterVis[16];
+
+        out vec3 vColor; out float vAlpha; out float vDist; out float vPinned;
+        out float vBright; out float vFocused; out float vIsFut; out float vFog;
+
+        ${COMMON_GLSL}
+
+        void main() {
+          int cIdx = int(clamp(aCluster + 0.5, 0.0, 15.0));
+          float vis = uClusterVis[cIdx];
+          if (vis <= 0.01 && aFocus < 0.5) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; vAlpha = 0.0; vFog = 1.0; return;
+          }
+          vec3 center = aPos + breathe(aPos, uTime, uBreathAmp);
+          vec4 clip = uViewProj * vec4(center, 1.0);
+          gl_Position = clip;
+          float dist = distance(center, uCamPos);
+          vFog = computeFog(dist, uFogDensity);
+
+          int fl = int(aFlags + 0.5);
+          float pinned = float(fl & 1);
+          float isFut = float((fl >> 6) & 1);
+          float fFac = uHasFocus > 0.5 ? aFocus : 1.0;
+
+          float scaledRad = aRadius * uNodeSizeScale * (1.0 + pinned * 0.25);
+          gl_PointSize = clamp((scaledRad * uProjScale) / max(0.25, clip.w), dist > 280.0 ? 2.0 : 2.8, 68.0);
+
+          vColor = boostSat(uClusterColor[cIdx].rgb, uColorSat);
+          vBright = uHasFocus > 0.5
+            ? mix(uRestBrightness * 0.35, min(1.32, uRestBrightness * 2.4 + 0.34), fFac)
+            : (isFut > 0.5 ? uRestBrightness * 0.95 : uRestBrightness * 1.15);
+          vAlpha = clamp((uHasFocus > 0.5 ? mix(0.10, 0.96, fFac) : (isFut > 0.5 ? 0.58 : uOpacity)) * max(vis, fFac), 0.0, 0.98);
+          vDist = dist; vPinned = pinned; vFocused = uHasFocus > 0.5 ? fFac : 0.0; vIsFut = isFut;
+        }
+      `;
+
+      const POINT_FS = `#version 300 es
+        precision highp float;
+        in vec3 vColor; in float vAlpha; in float vDist; in float vPinned;
+        in float vBright; in float vFocused; in float vIsFut; in float vFog;
+        uniform sampler2D uMatCap;
+        uniform float uSphereStyle;
+        out vec4 fragColor;
+        ${SPHERE_SHADE_GLSL}
+        void main() {
+          vec2 uv = gl_PointCoord * 2.0 - 1.0;
+          float r2 = dot(uv, uv);
+          if (r2 > 1.0) discard;
+          vec4 res = shadeSphere(uv, r2, vColor, vBright, vAlpha, uSphereStyle, 0.0, vIsFut, vDist, vFocused, vPinned, 0.0, uMatCap);
+          res.rgb *= vFog; res.a *= vFog;
+          if (res.a <= 0.008) discard;
+          fragColor = res;
+        }
+      `;
+
+      const HUB_VS = `#version 300 es
+        precision highp float;
+        layout(location = 0) in vec2 aCorner;
+        layout(location = 1) in vec3 aPos;
+        layout(location = 2) in float aRadius;
+        layout(location = 3) in float aCluster;
+        layout(location = 4) in float aFocus;
+        layout(location = 5) in float aFlags;
+
+        uniform mat4 uViewProj;
+        uniform vec3 uCamPos;
+        uniform vec3 uCamRight;
+        uniform vec3 uCamUp;
+        uniform float uNodeSizeScale;
+        uniform float uHubScale;
+        uniform float uTime;
+        uniform float uBreathAmp;
+        uniform float uRestBrightness;
+        uniform float uColorSat;
+        uniform float uOpacity;
+        uniform float uHasFocus;
+        uniform float uFogDensity;
+        uniform float uInjectPulse;
+        uniform vec4 uClusterColor[16];
+        uniform float uClusterVis[16];
+
+        out vec2 vUv; out vec3 vColor; out float vAlpha; out float vDist;
+        out float vPinned; out float vBright; out float vFocused; out float vFog; out float vPulse;
+
+        ${COMMON_GLSL}
+
+        void main() {
+          int cIdx = int(clamp(aCluster + 0.5, 0.0, 15.0));
+          float vis = uClusterVis[cIdx];
+          if (vis <= 0.01 && aFocus < 0.5) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vAlpha = 0.0; vFog = 1.0; return;
+          }
+          vec3 center = aPos + breathe(aPos, uTime, uBreathAmp);
+          float dist = distance(center, uCamPos);
+          vFog = computeFog(dist, uFogDensity);
+
+          int fl = int(aFlags + 0.5);
+          float pinned = float(fl & 1);
+          float isNew = float((fl >> 7) & 1);
+          float fFac = uHasFocus > 0.5 ? aFocus : 1.0;
+          float pulse = isNew * uInjectPulse;
+
+          float rad = aRadius * uNodeSizeScale * uHubScale * (1.0 + fFac * 0.08 + pinned * 0.22 + pulse * 0.65);
+          vec3 wp = center + (uCamRight * aCorner.x + uCamUp * aCorner.y) * rad;
+          gl_Position = uViewProj * vec4(wp, 1.0);
+
+          vUv = aCorner;
+          vColor = boostSat(uClusterColor[cIdx].rgb, uColorSat);
+          vBright = uHasFocus > 0.5
+            ? mix(uRestBrightness * 0.35, min(1.32, uRestBrightness * 2.4 + 0.35), fFac)
+            : uRestBrightness * 1.15;
+          vAlpha = clamp((uHasFocus > 0.5 ? mix(0.14, 0.96, fFac) : max(0.86, uOpacity)) * max(vis, fFac), 0.0, 0.98);
+          vDist = dist; vPinned = pinned; vFocused = uHasFocus > 0.5 ? fFac : 0.0; vPulse = pulse;
+        }
+      `;
+
+      const HUB_FS = `#version 300 es
+        precision highp float;
+        in vec2 vUv; in vec3 vColor; in float vAlpha; in float vDist;
+        in float vPinned; in float vBright; in float vFocused; in float vFog; in float vPulse;
+        uniform sampler2D uMatCap;
+        uniform float uSphereStyle;
+        out vec4 fragColor;
+        ${SPHERE_SHADE_GLSL}
+        void main() {
+          float r2 = dot(vUv, vUv);
+          if (r2 > 1.0) discard;
+          vec4 res = shadeSphere(vUv, r2, vColor, vBright, vAlpha, uSphereStyle, 1.0, 0.0, vDist, vFocused, vPinned, vPulse, uMatCap);
+          res.rgb *= vFog; res.a *= vFog;
+          if (res.a <= 0.008) discard;
+          fragColor = res;
+        }
+      `;
+
+      class ConnectomeRenderer {
+        constructor(canvas, matcapCanvas) {
+          this.canvas = canvas;
+          this.matcapCanvas = matcapCanvas;
+          this.initContext();
+        }
+
+        initContext() {
+          const gl = this.canvas.getContext('webgl2', {
+            antialias: false, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: false,
+          });
+          if (!gl) throw new Error('WebGL2 no disponible');
+          this.gl = gl;
+
+          this.edgeProg = this.createProgram(EDGE_VS, EDGE_FS, 'Edges');
+          this.pointProg = this.createProgram(POINT_VS, POINT_FS, 'Points');
+          this.hubProg = this.createProgram(HUB_VS, HUB_FS, 'Hubs');
+
+          this.matcapTex = gl.createTexture();
+          gl.bindTexture(gl.TEXTURE_2D, this.matcapTex);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.matcapCanvas);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+          gl.generateMipmap(gl.TEXTURE_2D);
+
+          this.quadBuf = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+
+          const get = (p, names) => { const o = {}; for (const n of names) o[n] = gl.getUniformLocation(p, n); return o; };
+          this.uEdge = get(this.edgeProg, ['uViewProj','uCamPos','uTime','uBreathAmp','uMinWeight','uCurvature','uRestBrightness','uColorSat','uOpacity','uHasFocus','uAdditiveMode','uFogDensity','uClusterColor','uClusterVis']);
+          this.uPoint = get(this.pointProg, ['uViewProj','uCamPos','uProjScale','uNodeSizeScale','uTime','uBreathAmp','uRestBrightness','uColorSat','uOpacity','uHasFocus','uFogDensity','uSphereStyle','uMatCap','uClusterColor','uClusterVis']);
+          this.uHub = get(this.hubProg, ['uViewProj','uCamPos','uCamRight','uCamUp','uNodeSizeScale','uHubScale','uTime','uBreathAmp','uRestBrightness','uColorSat','uOpacity','uHasFocus','uFogDensity','uInjectPulse','uSphereStyle','uMatCap','uClusterColor','uClusterVis']);
+          if (this.dataset) this.uploadDataset(this.dataset);
+        }
+
+        createProgram(vs, fs, label) {
+          const gl = this.gl;
+          const compile = (type, src) => {
+            const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+            if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(`${label}: ${gl.getShaderInfoLog(s)}`);
+            return s;
+          };
+          const p = gl.createProgram();
+          gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+          gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+          gl.linkProgram(p);
+          if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`${label}: ${gl.getProgramInfoLog(p)}`);
+          return p;
+        }
+
+        makeAttrib(loc, data, size, divisor = 0, dynamic = false) {
+          const gl = this.gl;
+          const b = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, b);
+          gl.bufferData(gl.ARRAY_BUFFER, data, dynamic ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
+          gl.enableVertexAttribArray(loc);
+          gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+          gl.vertexAttribDivisor(loc, divisor);
+          return b;
+        }
+
+        uploadDataset(ds) {
+          const gl = this.gl;
+          this.dataset = ds;
+          if (this.disposeBuffers) this.disposeBuffers();
+          const bufs = [];
+          const tr = (b) => { bufs.push(b); return b; };
+
+          const { totalNodes, edgeCount, positions, edgeSources, edgeTargets, edgeWeights, edgeKind, edgeControlPoints, clusterL1, radii, nodeFlags, nodeFocus, edgeFocus } = ds;
+          this.ePosA = new Float32Array(edgeCount * 3);
+          this.ePosB = new Float32Array(edgeCount * 3);
+          const eClA = new Float32Array(edgeCount), eClB = new Float32Array(edgeCount), eKindF = new Float32Array(edgeCount);
+          for (let e = 0; e < edgeCount; e++) {
+            const u = edgeSources[e], v = edgeTargets[e];
+            eClA[e] = clusterL1[u]; eClB[e] = clusterL1[v]; eKindF[e] = edgeKind[e];
+          }
+          this.fillEdgeEndpoints();
+
+          this.edgeVao = gl.createVertexArray();
+          gl.bindVertexArray(this.edgeVao);
+          this.ePosABuf = tr(this.makeAttrib(0, this.ePosA, 3, 1, true));
+          this.ePosBBuf = tr(this.makeAttrib(1, this.ePosB, 3, 1, true));
+          this.eCtrlBuf = tr(this.makeAttrib(2, edgeControlPoints, 3, 1, true));
+          tr(this.makeAttrib(3, eClA, 1, 1));
+          tr(this.makeAttrib(4, eClB, 1, 1));
+          tr(this.makeAttrib(5, edgeWeights, 1, 1));
+          tr(this.makeAttrib(6, eKindF, 1, 1));
+          this.eFocusBuf = tr(this.makeAttrib(7, edgeFocus, 1, 1, true));
+
+          const hubList = [], ptList = [];
+          for (let i = 0; i < totalNodes; i++) {
+            if ((nodeFlags[i] & NodeFlag.HUB) || (nodeFlags[i] & NodeFlag.NEWLY_INJECTED)) hubList.push(i);
+            else ptList.push(i);
+          }
+
+          const buildBatch = (list, isHub) => {
+            const n = list.length;
+            const pos = new Float32Array(n * 3), rad = new Float32Array(n), cl = new Float32Array(n), foc = new Float32Array(n), flg = new Float32Array(n);
+            for (let j = 0; j < n; j++) {
+              const i = list[j];
+              pos[j * 3] = positions[i * 3]; pos[j * 3 + 1] = positions[i * 3 + 1]; pos[j * 3 + 2] = positions[i * 3 + 2];
+              rad[j] = radii[i]; cl[j] = clusterL1[i]; foc[j] = nodeFocus[i]; flg[j] = nodeFlags[i];
+            }
+            const vao = gl.createVertexArray();
+            gl.bindVertexArray(vao);
+            let locOff = 0;
+            if (isHub) {
+              gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuf);
+              gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(0, 0);
+              locOff = 1;
+            }
+            const div = isHub ? 1 : 0;
+            const posBuf = tr(this.makeAttrib(locOff, pos, 3, div, true));
+            tr(this.makeAttrib(locOff + 1, rad, 1, div));
+            tr(this.makeAttrib(locOff + 2, cl, 1, div));
+            const focBuf = tr(this.makeAttrib(locOff + 3, foc, 1, div, true));
+            const flgBuf = tr(this.makeAttrib(locOff + 4, flg, 1, div, true));
+            return { vao, count: n, idxList: list, pos, foc, flg, posBuf, focBuf, flgBuf };
+          };
+
+          this.pointBatch = buildBatch(ptList, false);
+          this.hubBatch = buildBatch(hubList, true);
+          gl.bindVertexArray(null);
+
+          this.disposeBuffers = () => {
+            for (const b of bufs) gl.deleteBuffer(b);
+            gl.deleteVertexArray(this.edgeVao);
+            gl.deleteVertexArray(this.pointBatch.vao);
+            gl.deleteVertexArray(this.hubBatch.vao);
+          };
+        }
+
+        fillEdgeEndpoints() {
+          const { edgeCount, edgeSources, edgeTargets, positions } = this.dataset;
+          for (let e = 0; e < edgeCount; e++) {
+            const u = edgeSources[e], v = edgeTargets[e];
+            this.ePosA[e * 3] = positions[u * 3]; this.ePosA[e * 3 + 1] = positions[u * 3 + 1]; this.ePosA[e * 3 + 2] = positions[u * 3 + 2];
+            this.ePosB[e * 3] = positions[v * 3]; this.ePosB[e * 3 + 1] = positions[v * 3 + 1]; this.ePosB[e * 3 + 2] = positions[v * 3 + 2];
+          }
+        }
+
+        syncPositions(newCtrl) {
+          if (!this.dataset) return;
+          const gl = this.gl, pos = this.dataset.positions;
+          this.fillEdgeEndpoints();
+          gl.bindBuffer(gl.ARRAY_BUFFER, this.ePosABuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.ePosA);
+          gl.bindBuffer(gl.ARRAY_BUFFER, this.ePosBBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.ePosB);
+          if (newCtrl) {
+            this.dataset.edgeControlPoints = newCtrl;
+            gl.bindBuffer(gl.ARRAY_BUFFER, this.eCtrlBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, newCtrl);
+          }
+          for (const batch of [this.pointBatch, this.hubBatch]) {
+            for (let j = 0; j < batch.count; j++) {
+              const i = batch.idxList[j];
+              batch.pos[j * 3] = pos[i * 3]; batch.pos[j * 3 + 1] = pos[i * 3 + 1]; batch.pos[j * 3 + 2] = pos[i * 3 + 2];
+            }
+            gl.bindBuffer(gl.ARRAY_BUFFER, batch.posBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, batch.pos);
+          }
+        }
+
+        syncFocusFlags() {
+          if (!this.dataset) return;
+          const gl = this.gl, ds = this.dataset;
+          gl.bindBuffer(gl.ARRAY_BUFFER, this.eFocusBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, ds.edgeFocus);
+          for (const batch of [this.pointBatch, this.hubBatch]) {
+            for (let j = 0; j < batch.count; j++) {
+              const i = batch.idxList[j];
+              batch.foc[j] = ds.nodeFocus[i]; batch.flg[j] = ds.nodeFlags[i];
+            }
+            gl.bindBuffer(gl.ARRAY_BUFFER, batch.focBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, batch.foc);
+            gl.bindBuffer(gl.ARRAY_BUFFER, batch.flgBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, batch.flg);
+          }
+        }
+
+        resize(wCss, hCss, dpr) {
+          const w = Math.max(1, Math.floor(wCss * dpr)), h = Math.max(1, Math.floor(hCss * dpr));
+          if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
+          this.gl.viewport(0, 0, w, h);
+          this.pixelHeight = h;
+        }
+
+        render(state, viewProj, camPos, camRight, camUp, timeSec) {
+          if (!this.dataset) return;
+          const gl = this.gl;
+          gl.clearColor(0, 0, 0, 1);
+          gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+          const hasFocus = state.focusNodeIndex !== null ? 1.0 : 0.0;
+          const additive = state.edgeBlend === 'additive' ? 1.0 : 0.0;
+          const breathAmp = state.breathing ? 0.24 : 0.0;
+          const edgeBudget = hasFocus > 0.5 ? this.dataset.edgeCount : Math.max(1, Math.floor(this.dataset.edgeCount * (state.fiberBudgetPct / 100)));
+
+          // 1. Fibras HEB
+          gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.enable(gl.BLEND);
+          if (additive > 0.5) gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+          else gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+          gl.useProgram(this.edgeProg);
+          gl.bindVertexArray(this.edgeVao);
+          gl.uniformMatrix4fv(this.uEdge.uViewProj, false, viewProj);
+          gl.uniform3fv(this.uEdge.uCamPos, camPos);
+          gl.uniform1f(this.uEdge.uTime, timeSec);
+          gl.uniform1f(this.uEdge.uBreathAmp, breathAmp);
+          gl.uniform1f(this.uEdge.uMinWeight, state.minEdgeWeight);
+          gl.uniform1f(this.uEdge.uCurvature, state.curvature);
+          gl.uniform1f(this.uEdge.uRestBrightness, state.restBrightness);
+          gl.uniform1f(this.uEdge.uColorSat, state.colorSaturation);
+          gl.uniform1f(this.uEdge.uOpacity, state.opacity);
+          gl.uniform1f(this.uEdge.uHasFocus, hasFocus);
+          gl.uniform1f(this.uEdge.uAdditiveMode, additive);
+          gl.uniform1f(this.uEdge.uFogDensity, state.fogDensity);
+          gl.uniform4fv(this.uEdge.uClusterColor, state.uClusterColor);
+          gl.uniform1fv(this.uEdge.uClusterVis, state.uClusterVis);
+          gl.drawArraysInstanced(gl.LINE_STRIP, 0, EDGE_VERTS, edgeBudget);
+
+          // 2. Nodos bulk (gl.POINTS)
+          const projScale = this.pixelHeight / Math.tan((48 * Math.PI) / 360);
+          if (state.sphereStyle === 1) gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+          else gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+          gl.useProgram(this.pointProg);
+          gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.matcapTex);
+          gl.uniform1i(this.uPoint.uMatCap, 0);
+          gl.uniformMatrix4fv(this.uPoint.uViewProj, false, viewProj);
+          gl.uniform3fv(this.uPoint.uCamPos, camPos);
+          gl.uniform1f(this.uPoint.uProjScale, projScale);
+          gl.uniform1f(this.uPoint.uNodeSizeScale, state.nodeSizeScale);
+          gl.uniform1f(this.uPoint.uTime, timeSec);
+          gl.uniform1f(this.uPoint.uBreathAmp, breathAmp);
+          gl.uniform1f(this.uPoint.uRestBrightness, state.restBrightness);
+          gl.uniform1f(this.uPoint.uColorSat, state.colorSaturation);
+          gl.uniform1f(this.uPoint.uOpacity, state.opacity);
+          gl.uniform1f(this.uPoint.uHasFocus, hasFocus);
+          gl.uniform1f(this.uPoint.uFogDensity, state.fogDensity);
+          gl.uniform1f(this.uPoint.uSphereStyle, state.sphereStyle);
+          gl.uniform4fv(this.uPoint.uClusterColor, state.uClusterColor);
+          gl.uniform1fv(this.uPoint.uClusterVis, state.uClusterVis);
+          gl.bindVertexArray(this.pointBatch.vao);
+          gl.drawArrays(gl.POINTS, 0, this.pointBatch.count);
+
+          // 3. Hubs & recién inyectados (Instanced Quads)
+          if (state.sphereStyle === 0 || state.sphereStyle === 4) { gl.enable(gl.DEPTH_TEST); gl.depthMask(true); }
+          gl.useProgram(this.hubProg);
+          gl.uniform1i(this.uHub.uMatCap, 0);
+          gl.uniformMatrix4fv(this.uHub.uViewProj, false, viewProj);
+          gl.uniform3fv(this.uHub.uCamPos, camPos);
+          gl.uniform3fv(this.uHub.uCamRight, camRight);
+          gl.uniform3fv(this.uHub.uCamUp, camUp);
+          gl.uniform1f(this.uHub.uNodeSizeScale, state.nodeSizeScale);
+          gl.uniform1f(this.uHub.uHubScale, state.hubScale);
+          gl.uniform1f(this.uHub.uTime, timeSec);
+          gl.uniform1f(this.uHub.uBreathAmp, breathAmp);
+          gl.uniform1f(this.uHub.uRestBrightness, state.restBrightness);
+          gl.uniform1f(this.uHub.uColorSat, state.colorSaturation);
+          gl.uniform1f(this.uHub.uOpacity, state.opacity);
+          gl.uniform1f(this.uHub.uHasFocus, hasFocus);
+          gl.uniform1f(this.uHub.uFogDensity, state.fogDensity);
+          gl.uniform1f(this.uHub.uInjectPulse, state.injectPulse);
+          gl.uniform1f(this.uHub.uSphereStyle, state.sphereStyle);
+          gl.uniform4fv(this.uHub.uClusterColor, state.uClusterColor);
+          gl.uniform1fv(this.uHub.uClusterVis, state.uClusterVis);
+          gl.bindVertexArray(this.hubBatch.vao);
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.hubBatch.count);
+          gl.depthMask(false); gl.disable(gl.DEPTH_TEST); gl.bindVertexArray(null);
+        }
+      }
+
+      class SemanticLabelOverlay {
+        constructor(canvas) {
+          this.canvas = canvas; this.ctx = canvas.getContext('2d');
+          this.proj = new Float32Array(3); this.frameCounter = 0;
+        }
+        resize(w, h) {
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+          this.w = w; this.h = h;
+          this.canvas.width = Math.max(1, Math.floor(w * dpr));
+          this.canvas.height = Math.max(1, Math.floor(h * dpr));
+          this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+        render(ds, state, viewProj, camRadius) {
+          if (!state.showLabels || !ds) {
+            if (this.hadLabels) { this.ctx.clearRect(0, 0, this.w, this.h); this.hadLabels = false; }
+            return;
+          }
+          if (++this.frameCounter % 4 !== 0) return;
+          this.hadLabels = true;
+          const ctx = this.ctx;
+          ctx.clearRect(0, 0, this.w, this.h);
+          const p = this.proj;
+          const isMacro = camRadius > 170;
+
+          // Nivel Macro: Comunidades emergentes Leiden L1
+          ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          const cent = ds.clusterCentroidsL1;
+          for (let k = 0; k < ds.countL1; k++) {
+            if (state.uClusterVis[k] < 0.5) continue;
+            if (!Mat4.project(viewProj, cent[k * 3], cent[k * 3 + 1] + 5, cent[k * 3 + 2], this.w, this.h, p)) continue;
+            ctx.save();
+            ctx.globalAlpha = isMacro ? 0.85 : 0.35;
+            ctx.fillStyle = state.clusterHex[k] || '#38bdf8';
+            ctx.fillText(`CAMPO L${k + 1}`, p[0], p[1]);
+            ctx.restore();
+          }
+
+          if (isMacro && state.focusNodeIndex === null) return;
+          ctx.font = '500 10px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
+          ctx.textAlign = 'left';
+          const cand = [];
+          if (state.focusNodeIndex !== null) {
+            cand.push({ idx: state.focusNodeIndex, pri: true });
+            for (let k = ds.adjOffsets[state.focusNodeIndex]; k < ds.adjOffsets[state.focusNodeIndex + 1] && cand.length < 14; k++) {
+              cand.push({ idx: ds.adjNeighbors[k], pri: false });
+            }
+          } else {
+            for (let i = 0; i < ds.realCount && cand.length < 20; i++) {
+              if (ds.nodeFlags[i] & NodeFlag.HUB) cand.push({ idx: i, pri: false });
+            }
+          }
+          for (const { idx, pri } of cand) {
+            if (!pri && state.uClusterVis[ds.clusterL1[idx]] < 0.5) continue;
+            if (!Mat4.project(viewProj, ds.positions[idx * 3], ds.positions[idx * 3 + 1], ds.positions[idx * 3 + 2], this.w, this.h, p)) continue;
+            if (!pri && p[2] > 210) continue;
+            const lbl = ds.labels[idx], tw = ctx.measureText(lbl).width;
+            ctx.fillStyle = pri ? 'rgba(10,13,20,0.92)' : 'rgba(10,13,20,0.58)';
+            ctx.fillRect(p[0] + 5, p[1] - 7, tw + 6, 14);
+            ctx.fillStyle = pri ? '#fff' : '#e2e8f0';
+            ctx.fillText(lbl, p[0] + 8, p[1]);
+          }
+        }
+      }
+
+      class InternalOrbitController {
+        constructor(canvas, cb) {
+          this.canvas = canvas; this.cb = cb;
+          this.theta = 0.65; this.phi = 1.24; this.radius = 290;
+          this.tTheta = this.theta; this.tPhi = this.phi; this.tRadius = this.radius;
+          this.target = new Float32Array([0, 0, 0]); this.dTarget = new Float32Array([0, 0, 0]);
+          this.eye = new Float32Array(3); this.forward = new Float32Array(3);
+          this.right = new Float32Array(3); this.up = new Float32Array(3);
+          this.ptrs = new Map(); this.keys = new Set();
+          this.moved = 0; this.lastTap = 0; this.lastTapXY = [0, 0];
+          this.lpTimer = null; this.lpFired = false;
+          this.pDist = 0; this.pMid = [0, 0]; this.flyAnim = null;
+          this.bind();
+        }
+        reset() { this.flyAnim = null; this.tTheta = 0.65; this.tPhi = 1.24; this.tRadius = 290; this.dTarget.fill(0); this.cb.onMove(); }
+        flyTo(x, y, z, dist = 16) {
+          this.flyAnim = { start: performance.now(), dur: 600, fromT: [...this.target], toT: [x, y, z], fromR: this.radius, toR: Math.max(1.2, dist) };
+          this.cb.onMove();
+        }
+        applyZoom(f) {
+          this.flyAnim = null;
+          if (f < 1 && this.tRadius < 8) {
+            const push = (1 - f) * Math.max(2.2, this.tRadius * 1.45);
+            this.dTarget[0] += this.forward[0] * push; this.dTarget[1] += this.forward[1] * push; this.dTarget[2] += this.forward[2] * push;
+            this.tRadius = Math.max(1.2, this.tRadius * (0.6 + 0.4 * f));
+          } else this.tRadius = Math.max(1.2, Math.min(2000, this.tRadius * f));
+          this.cb.onMove();
+        }
+        pan(dx, dy) {
+          this.flyAnim = null;
+          const f = Math.max(0.08, this.tRadius * 0.0017);
+          this.dTarget[0] -= (this.right[0] * dx - this.up[0] * dy) * f;
+          this.dTarget[1] -= (this.right[1] * dx - this.up[1] * dy) * f;
+          this.dTarget[2] -= (this.right[2] * dx - this.up[2] * dy) * f;
+          this.cb.onMove();
+        }
+        bind() {
+          const el = this.canvas;
+          el.addEventListener('pointerdown', (e) => {
+            this.flyAnim = null; el.setPointerCapture(e.pointerId);
+            this.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, b: e.button });
+            this.moved = 0; this.lpFired = false; clearTimeout(this.lpTimer);
+            if (this.ptrs.size === 1 && e.button === 0) {
+              const sx = e.clientX, sy = e.clientY;
+              this.lpTimer = setTimeout(() => { if (this.moved < 9 && this.ptrs.size === 1) { this.lpFired = true; this.cb.onLongPress(sx, sy); } }, 480);
+            } else if (this.ptrs.size === 2) {
+              const a = [...this.ptrs.values()];
+              this.pDist = Math.hypot(a[1].x - a[0].x, a[1].y - a[0].y);
+              this.pMid = [(a[0].x + a[1].x) * 0.5, (a[0].y + a[1].y) * 0.5];
+            }
+          });
+          el.addEventListener('pointermove', (e) => {
+            if (!this.ptrs.has(e.pointerId)) return;
+            const p = this.ptrs.get(e.pointerId);
+            const dx = e.clientX - p.x, dy = e.clientY - p.y;
+            this.moved += Math.hypot(dx, dy);
+            if (this.moved > 8) clearTimeout(this.lpTimer);
+            p.x = e.clientX; p.y = e.clientY;
+            if (this.ptrs.size === 1) {
+              if (e.shiftKey || p.b === 2) this.pan(dx, dy);
+              else { this.tTheta -= dx * 0.006; this.tPhi = Math.max(0.06, Math.min(Math.PI - 0.06, this.tPhi - dy * 0.0055)); this.cb.onMove(); }
+            } else if (this.ptrs.size === 2) {
+              const a = [...this.ptrs.values()];
+              const d = Math.hypot(a[1].x - a[0].x, a[1].y - a[0].y);
+              const m = [(a[0].x + a[1].x) * 0.5, (a[0].y + a[1].y) * 0.5];
+              if (this.pDist > 0) this.applyZoom(this.pDist / Math.max(10, d));
+              this.pan(m[0] - this.pMid[0], m[1] - this.pMid[1]);
+              this.pDist = d; this.pMid = m;
+            }
+          });
+          const end = (e) => {
+            clearTimeout(this.lpTimer);
+            if (!this.ptrs.has(e.pointerId)) return;
+            const single = this.ptrs.size === 1, info = this.ptrs.get(e.pointerId);
+            this.ptrs.delete(e.pointerId);
+            if (single && info.b === 0 && this.moved < 9 && !this.lpFired) {
+              const now = performance.now();
+              if (now - this.lastTap < 300 && Math.hypot(e.clientX - this.lastTapXY[0], e.clientY - this.lastTapXY[1]) < 24) {
+                this.cb.onDoubleTap(e.clientX, e.clientY); this.lastTap = 0;
+              } else {
+                this.cb.onTap(e.clientX, e.clientY); this.lastTap = now; this.lastTapXY = [e.clientX, e.clientY];
+              }
+            }
+          };
+          el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+          el.addEventListener('wheel', (e) => { e.preventDefault(); this.applyZoom(Math.exp(e.deltaY * 0.00125)); }, { passive: false });
+          el.addEventListener('contextmenu', (e) => { e.preventDefault(); if (this.moved < 9) this.cb.onLongPress(e.clientX, e.clientY); });
+          window.addEventListener('keydown', (e) => { if (e.target && e.target.tagName === 'INPUT') return; this.keys.add(e.code); });
+          window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+        }
+        update(dt, now) {
+          if (this.flyAnim) {
+            const p = Math.min(1, (now - this.flyAnim.start) / this.flyAnim.dur);
+            const ease = 1 - Math.pow(1 - p, 3);
+            for (let i = 0; i < 3; i++) this.target[i] = this.dTarget[i] = this.flyAnim.fromT[i] + (this.flyAnim.toT[i] - this.flyAnim.fromT[i]) * ease;
+            this.radius = this.tRadius = this.flyAnim.fromR + (this.flyAnim.toR - this.flyAnim.fromR) * ease;
+            if (p >= 1) this.flyAnim = null;
+          } else {
+            if (this.keys.size > 0) {
+              const sp = Math.max(12, this.radius * 0.55) * dt;
+              if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) { this.dTarget[0] += this.forward[0] * sp; this.dTarget[1] += this.forward[1] * sp; this.dTarget[2] += this.forward[2] * sp; }
+              if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) { this.dTarget[0] -= this.forward[0] * sp; this.dTarget[1] -= this.forward[1] * sp; this.dTarget[2] -= this.forward[2] * sp; }
+              if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) { this.dTarget[0] += this.right[0] * sp; this.dTarget[2] += this.right[2] * sp; }
+              if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) { this.dTarget[0] -= this.right[0] * sp; this.dTarget[2] -= this.right[2] * sp; }
+              if (this.keys.has('KeyE')) this.dTarget[1] += sp;
+              if (this.keys.has('KeyQ')) this.dTarget[1] -= sp;
+            }
+            const k = 1 - Math.exp(-dt * 9.5);
+            this.theta += (this.tTheta - this.theta) * k;
+            this.phi += (this.tPhi - this.phi) * k;
+            this.radius += (this.tRadius - this.radius) * k;
+            for (let i = 0; i < 3; i++) this.target[i] += (this.dTarget[i] - this.target[i]) * k;
+          }
+          const sp = Math.sin(this.phi);
+          this.eye[0] = this.target[0] + this.radius * sp * Math.sin(this.theta);
+          this.eye[1] = this.target[1] + this.radius * Math.cos(this.phi);
+          this.eye[2] = this.target[2] + this.radius * sp * Math.cos(this.theta);
+          const fx = this.target[0] - this.eye[0], fy = this.target[1] - this.eye[1], fz = this.target[2] - this.eye[2];
+          const fl = Math.hypot(fx, fy, fz) || 1;
+          this.forward[0] = fx / fl; this.forward[1] = fy / fl; this.forward[2] = fz / fl;
+          let rx = -this.forward[2], rz = this.forward[0]; const rl = Math.hypot(rx, rz) || 1;
+          rx /= rl; rz /= rl;
+          this.right[0] = rx; this.right[1] = 0; this.right[2] = rz;
+          this.up[0] = -rz * this.forward[1]; this.up[1] = rz * this.forward[0] - rx * this.forward[2]; this.up[2] = rx * this.forward[1];
+        }
+      }
+
+      class ConnectomeLabV5 {
+        constructor() {
+          this.glCanvas = document.getElementById('gl-canvas');
+          this.labelCanvas = document.getElementById('label-canvas');
+          this.seed = 202650;
+          this.dataset = null;
+
+          this.state = {
+            scale: 5000,
+            simConfig: { ka: 1.0, kr: 22.0, gamma1: 0.75, theta: 0.85, ktax: 0.0 },
+            sphereStyle: 0,
+            nodeSizeScale: 1.0,
+            hubScale: 1.0,
+            focusNodeIndex: null,
+            restBrightness: 0.33,
+            colorSaturation: 1.35,
+            opacity: 0.86,
+            edgeBlend: 'chromatic',
+            curvature: 0.78,
+            fogDensity: 0.26,
+            fiberBudgetPct: 65,
+            minEdgeWeight: 0.12,
+            breathing: true,
+            showLabels: true,
+            dynamicScaleFactor: 1.0,
+            injectPulse: 0.0,
+            uClusterColor: new Float32Array(16 * 4),
+            uClusterVis: new Float32Array(16).fill(1.0),
+            clusterHex: [],
+          };
+
+          const matcapCanvas = buildMatCapAtlasCanvas();
+          document.getElementById('matcap-preview').getContext('2d').drawImage(matcapCanvas, 0, 0, 64, 64);
+
+          try {
+            this.renderer = new ConnectomeRenderer(this.glCanvas, matcapCanvas);
+          } catch (e) {
+            document.getElementById('webgl-fallback').classList.add('open');
+            return;
+          }
+
+          // Manejo robusto de webglcontextlost / restored
+          this.glCanvas.addEventListener('webglcontextlost', (e) => {
+            e.preventDefault();
+            this.contextLost = true;
+            this.showToast('Contexto WebGL2 pausado por el sistema');
+          });
+          this.glCanvas.addEventListener('webglcontextrestored', () => {
+            this.contextLost = false;
+            this.renderer.initContext();
+            this.resize();
+            this.showToast('Contexto WebGL2 restaurado');
+          });
+
+          this.labels = new SemanticLabelOverlay(this.labelCanvas);
+          this.orbit = new InternalOrbitController(this.glCanvas, {
+            onMove: () => this.triggerDynScale(),
+            onTap: (x, y) => this.onTap(x, y),
+            onDoubleTap: (x, y) => this.onDoubleTap(x, y),
+            onLongPress: (x, y) => this.onLongPress(x, y),
+          });
+
+          this.projMat = Mat4.create(); this.viewMat = Mat4.create(); this.viewProjMat = Mat4.create();
+          this.projScratch = new Float32Array(3); this.upVec = new Float32Array([0, 1, 0]);
+          this.timeSec = 0; this.lastFrame = performance.now(); this.fpsAcc = 0; this.fpsCnt = 0;
+
+          this.initWorker();
+          this.initUI();
+          this.resize();
+          new ResizeObserver(() => this.resize()).observe(document.getElementById('viewport'));
+          this.requestInit(this.state.scale);
+          this.loop(this.lastFrame);
+        }
+
+        initWorker() {
+          const code = document.getElementById('sim-worker-code').textContent;
+          const blob = new Blob([code], { type: 'application/javascript' });
+          const url = URL.createObjectURL(blob);
+          this.worker = new Worker(url);
+          URL.revokeObjectURL(url);
+
+          this.worker.onmessage = (e) => {
+            const msg = e.data;
+            if (msg.type === 'INIT_READY' || msg.type === 'INJECT_READY') {
+              const ds = {
+                ...msg,
+                nodeFocus: new Float32Array(msg.totalNodes).fill(1.0),
+                edgeFocus: new Float32Array(msg.edgeCount).fill(1.0),
+              };
+              this.dataset = ds;
+              this.state.focusNodeIndex = null;
+              this.hideCard();
+
+              this.state.clusterHex = [];
+              for (let k = 0; k < 16; k++) {
+                const r = msg.clusterColorsRgb[k * 3], g = msg.clusterColorsRgb[k * 3 + 1], b = msg.clusterColorsRgb[k * 3 + 2];
+                this.state.uClusterColor[k * 4] = r; this.state.uClusterColor[k * 4 + 1] = g;
+                this.state.uClusterColor[k * 4 + 2] = b; this.state.uClusterColor[k * 4 + 3] = 1.0;
+                const toHex = (v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0');
+                this.state.clusterHex[k] = `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+              }
+              this.renderer.uploadDataset(ds);
+              this.renderChips();
+              this.setPhysStatus('running');
+              if (msg.type === 'INJECT_READY') {
+                this.state.injectPulse = 1.0;
+                this.showToast('+50 notas inyectadas (Evolución Incremental)');
+              }
+            } else if (msg.type === 'FRAME') {
+              if (!this.dataset) return;
+              this.dataset.positions = msg.positions;
+              this.dataset.clusterCentroidsL1 = msg.clusterCentroidsL1;
+              this.dataset.temp = msg.temp;
+              this.renderer.syncPositions(msg.edgeControlPoints);
+              this.setPhysStatus(msg.state);
+            } else if (msg.type === 'AUDIT') {
+              this.renderAudit(msg.audit);
+            }
+          };
+        }
+
+        requestInit(scale) {
+          this.state.scale = scale;
+          this.setPhysStatus('running');
+          this.worker.postMessage({ type: 'INIT', scale, seed: this.seed, config: this.state.simConfig });
+        }
+
+        setPhysStatus(st) {
+          const dot = document.getElementById('phys-dot');
+          const lbl = document.getElementById('phys-label');
+          if (st === 'settled') { dot.classList.remove('running'); lbl.textContent = 'Reposo 0% CPU'; }
+          else if (st === 'cooling') { dot.classList.add('running'); lbl.textContent = 'Enfriando'; }
+          else { dot.classList.add('running'); lbl.textContent = 'Simulando'; }
+        }
+
+        renderAudit(a) {
+          const grade = (v, good, mid) => v >= good ? 'good' : v >= mid ? 'mid' : 'low';
+          const setMetric = (key, valStr, cls) => {
+            document.getElementById(`am-val-${key}`).textContent = valStr;
+            document.getElementById(`am-dot-${key}`).className = `am-dot ${cls}`;
+            document.getElementById(`ab-val-${key}`).textContent = valStr;
+            document.getElementById(`ab-dot-${key}`).className = `am-dot ${cls}`;
+          };
+          setMetric('q', a.modularityQ.toFixed(2), grade(a.modularityQ, 0.40, 0.25));
+          setMetric('rho', a.spearmanRho.toFixed(2), grade(a.spearmanRho, 0.55, 0.35));
+          setMetric('r10', `${Math.round(a.recallAt10 * 100)}%`, grade(a.recallAt10, 0.50, 0.30));
+          setMetric('hsep', a.hubSeparation.toFixed(2), grade(a.hubSeparation, 0.18, 0.10));
+          document.getElementById('audit-ms').textContent = `${a.computeMs} ms`;
+        }
+
+        renderChips() {
+          if (!this.dataset) return;
+          const box = document.getElementById('cluster-chips');
+          box.innerHTML = '';
+          const counts = new Uint32Array(16);
+          for (let i = 0; i < this.dataset.realCount; i++) counts[this.dataset.clusterL1[i]]++;
+          for (let k = 0; k < this.dataset.countL1; k++) {
+            const btn = document.createElement('button');
+            btn.className = 'chip' + (this.state.uClusterVis[k] < 0.5 ? ' off' : '');
+            btn.innerHTML = `<span class="dot" style="background:${this.state.clusterHex[k]}"></span><span>Campo L${k + 1}</span><span class="cnt">${counts[k]}</span>`;
+            btn.addEventListener('click', () => {
+              this.state.uClusterVis[k] = this.state.uClusterVis[k] > 0.5 ? 0.0 : 1.0;
+              btn.classList.toggle('off', this.state.uClusterVis[k] < 0.5);
+            });
+            box.appendChild(btn);
+          }
+        }
+
+        triggerDynScale() {
+          if (this.state.dynamicScaleFactor !== 0.85) { this.state.dynamicScaleFactor = 0.85; this.resize(); }
+          clearTimeout(this.dynTimer);
+          this.dynTimer = setTimeout(() => { this.state.dynamicScaleFactor = 1.0; this.resize(); }, 180);
+        }
+
+        setSphereStyle(id, announce = false) {
+          this.state.sphereStyle = id % SPHERE_STYLES.length;
+          const info = SPHERE_STYLES[this.state.sphereStyle];
+          document.getElementById('quick-sphere-label').textContent = info.short;
+          const dot = document.getElementById('quick-sphere-dot');
+          dot.style.background = info.iconBg;
+          dot.style.border = info.id === 3 ? '1.5px solid #38bdf8' : 'none';
+          document.querySelectorAll('[data-sphere]').forEach((b) => b.classList.toggle('active', parseInt(b.dataset.sphere, 10) === this.state.sphereStyle));
+          if (announce) this.showToast(`Esfera: ${info.name}`);
+        }
+
+        pickNode(cx, cy, baseR = 20) {
+          if (!this.dataset) return null;
+          const rect = this.glCanvas.getBoundingClientRect();
+          const x = cx - rect.left, y = cy - rect.top;
+          const ds = this.dataset, p = this.projScratch;
+          let best = null, bestS = Infinity;
+          for (let i = 0; i < ds.totalNodes; i++) {
+            if (this.state.uClusterVis[ds.clusterL1[i]] < 0.5) continue;
+            if (!Mat4.project(this.viewProjMat, ds.positions[i * 3], ds.positions[i * 3 + 1], ds.positions[i * 3 + 2], rect.width, rect.height, p)) continue;
+            const sr = baseR + ds.radii[i] * this.state.nodeSizeScale * (150 / Math.max(12, p[2]));
+            const d2 = (p[0] - x) ** 2 + (p[1] - y) ** 2;
+            if (d2 <= sr * sr) {
+              const sc = d2 + p[2] * 0.04;
+              if (sc < bestS) { bestS = sc; best = i; }
+            }
+          }
+          return best;
+        }
+
+        applyFocus(idx) {
+          const ds = this.dataset;
+          this.state.focusNodeIndex = idx;
+          ds.nodeFocus.fill(0); ds.edgeFocus.fill(0);
+          ds.nodeFocus[idx] = 1.0;
+          for (let k = ds.adjOffsets[idx]; k < ds.adjOffsets[idx + 1]; k++) {
+            const v = ds.adjNeighbors[k];
+            ds.nodeFocus[v] = 0.92;
+            ds.edgeFocus[ds.adjEdgeIdx[k]] = 1.0;
+          }
+          this.renderer.syncFocusFlags();
+          this.showCard(idx);
+        }
+
+        clearFocus() {
+          if (!this.dataset) return;
+          this.state.focusNodeIndex = null;
+          this.dataset.nodeFocus.fill(1.0);
+          this.dataset.edgeFocus.fill(1.0);
+          this.renderer.syncFocusFlags();
+          this.hideCard();
+        }
+
+        showCard(idx) {
+          const ds = this.dataset, c = ds.clusterL1[idx];
+          document.getElementById('nc-dot').style.background = this.state.clusterHex[c] || '#38bdf8';
+          document.getElementById('nc-title').textContent = ds.labels[idx];
+          document.getElementById('nc-cluster').textContent = c === 15 ? 'Enjambre [[?]]' : `Campo Leiden L${c + 1}`;
+          document.getElementById('nc-type').textContent = (ds.nodeFlags[idx] & NodeFlag.HUB) ? 'Hub / MOC' : (ds.nodeFlags[idx] & NodeFlag.FUTURE) ? 'Concepto [[?]]' : 'Nota';
+          document.getElementById('nc-mass').textContent = ds.masses[idx].toFixed(2);
+          document.getElementById('nc-deg').textContent = String(ds.degCount[idx]);
+          document.getElementById('nc-temp').textContent = ds.temp[idx].toFixed(2);
+          document.getElementById('nc-btn-pin').textContent = (ds.nodeFlags[idx] & NodeFlag.PINNED) ? 'Desanclar' : 'Anclar';
+          document.getElementById('node-card').classList.add('open');
+        }
+        hideCard() { document.getElementById('node-card').classList.remove('open'); }
+
+        togglePin(idx) {
+          const ds = this.dataset;
+          ds.nodeFlags[idx] ^= NodeFlag.PINNED;
+          const pinned = (ds.nodeFlags[idx] & NodeFlag.PINNED) !== 0;
+          this.worker.postMessage({ type: 'SET_PIN', nodeIndex: idx, pinned });
+          this.renderer.syncFocusFlags();
+          if (this.state.focusNodeIndex === idx) this.showCard(idx);
+          this.showToast(pinned ? 'Neurona anclada (T_i = 0)' : 'Neurona desanclada');
+        }
+
+        onTap(x, y) {
+          const idx = this.pickNode(x, y);
+          if (idx === null) { if (this.state.focusNodeIndex !== null) this.clearFocus(); return; }
+          this.applyFocus(idx);
+        }
+        onDoubleTap(x, y) {
+          const idx = this.pickNode(x, y, 22);
+          if (idx === null) return;
+          this.applyFocus(idx);
+          const p = this.dataset.positions;
+          this.orbit.flyTo(p[idx * 3], p[idx * 3 + 1], p[idx * 3 + 2], 14);
+        }
+        onLongPress(x, y) {
+          const idx = this.pickNode(x, y, 24);
+          if (idx === null) return;
+          this.togglePin(idx);
+        }
+
+        showToast(msg) {
+          const el = document.getElementById('toast');
+          el.textContent = msg; el.classList.add('show');
+          clearTimeout(this.toastTimer);
+          this.toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+        }
+
+        initUI() {
+          const panel = document.getElementById('control-panel');
+          const btnPanel = document.getElementById('btn-panel');
+          const togglePanel = (forceOpen = null) => {
+            const shouldOpen = forceOpen !== null ? forceOpen : panel.classList.contains('collapsed');
+            panel.classList.toggle('collapsed', !shouldOpen);
+            btnPanel.classList.toggle('active', shouldOpen);
+            document.body.classList.toggle('panel-open-mobile', shouldOpen);
+          };
+
+          btnPanel.addEventListener('click', () => togglePanel());
+          document.getElementById('sheet-handle').addEventListener('click', () => togglePanel(false));
+          document.getElementById('btn-reset').addEventListener('click', () => this.orbit.reset());
+          document.getElementById('btn-quick-sphere').addEventListener('click', () => this.setSphereStyle(this.state.sphereStyle + 1, true));
+          document.getElementById('btn-quick-inject').addEventListener('click', () => this.worker.postMessage({ type: 'INJECT', count: 50 }));
+
+          document.getElementById('audit-mini').addEventListener('click', () => {
+            togglePanel(true);
+            document.querySelector('[data-tab="fisica"]').click();
+          });
+
+          document.querySelectorAll('[data-tab]').forEach((tabBtn) => {
+            tabBtn.addEventListener('click', () => {
+              document.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('active', b === tabBtn));
+              document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('active', p.id === `tab-${tabBtn.dataset.tab}`));
+            });
+          });
+
+          document.querySelectorAll('[data-scale]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              document.querySelectorAll('[data-scale]').forEach((b) => b.classList.remove('active'));
+              btn.classList.add('active');
+              this.requestInit(parseInt(btn.dataset.scale, 10));
+            });
+          });
+          document.getElementById('btn-chaos').addEventListener('click', () => this.worker.postMessage({ type: 'CHAOS' }));
+          document.getElementById('btn-inject').addEventListener('click', () => this.worker.postMessage({ type: 'INJECT', count: 50 }));
+          document.getElementById('btn-relax').addEventListener('click', () => this.worker.postMessage({ type: 'RELAX' }));
+          document.getElementById('btn-audit').addEventListener('click', () => this.worker.postMessage({ type: 'AUDIT' }));
+
+          const bindSimSlider = (id, valId, key, fmt) => {
+            const el = document.getElementById(id), out = document.getElementById(valId);
+            el.addEventListener('input', () => {
+              const v = parseFloat(el.value);
+              this.state.simConfig[key] = v; out.textContent = fmt(v);
+              this.worker.postMessage({ type: 'UPDATE_CONFIG', config: this.state.simConfig });
+            });
+          };
+          bindSimSlider('ctrl-ka', 'val-ka', 'ka', (v) => v.toFixed(2));
+          bindSimSlider('ctrl-kr', 'val-kr', 'kr', (v) => v.toFixed(1));
+          bindSimSlider('ctrl-gamma1', 'val-gamma1', 'gamma1', (v) => v.toFixed(2));
+          bindSimSlider('ctrl-theta', 'val-theta', 'theta', (v) => v.toFixed(2));
+          bindSimSlider('ctrl-ktax', 'val-ktax', 'ktax', (v) => v.toFixed(3));
+
+          document.querySelectorAll('[data-sphere]').forEach((b) => b.addEventListener('click', () => this.setSphereStyle(parseInt(b.dataset.sphere, 10), false)));
+          document.querySelectorAll('[data-blend]').forEach((b) => b.addEventListener('click', () => {
+            document.querySelectorAll('[data-blend]').forEach((x) => x.classList.remove('active'));
+            b.classList.add('active'); this.state.edgeBlend = b.dataset.blend;
+          }));
+
+          const bindSlider = (id, valId, prop, fmt) => {
+            const el = document.getElementById(id), out = document.getElementById(valId);
+            el.addEventListener('input', () => { const v = parseFloat(el.value); this.state[prop] = v; out.textContent = fmt(v); });
+          };
+          bindSlider('ctrl-node-scale', 'val-node-scale', 'nodeSizeScale', (v) => `${v.toFixed(2)}×`);
+          bindSlider('ctrl-hub-scale', 'val-hub-scale', 'hubScale', (v) => `${v.toFixed(2)}×`);
+          bindSlider('ctrl-brightness', 'val-brightness', 'restBrightness', (v) => v.toFixed(2));
+          bindSlider('ctrl-saturation', 'val-saturation', 'colorSaturation', (v) => `${v.toFixed(2)}×`);
+          bindSlider('ctrl-opacity', 'val-opacity', 'opacity', (v) => v.toFixed(2));
+          bindSlider('ctrl-curv', 'val-curv', 'curvature', (v) => v.toFixed(2));
+          bindSlider('ctrl-fog', 'val-fog', 'fogDensity', (v) => v.toFixed(2));
+          bindSlider('ctrl-budget', 'val-budget', 'fiberBudgetPct', (v) => `${Math.round(v)}%`);
+          bindSlider('ctrl-min-weight', 'val-min-weight', 'minEdgeWeight', (v) => v.toFixed(2));
+
+          document.getElementById('tgl-labels').addEventListener('click', (e) => {
+            this.state.showLabels = !this.state.showLabels;
+            e.currentTarget.classList.toggle('active', this.state.showLabels);
+          });
+          document.getElementById('tgl-breath').addEventListener('click', (e) => {
+            this.state.breathing = !this.state.breathing;
+            e.currentTarget.classList.toggle('active', this.state.breathing);
+          });
+          document.getElementById('tgl-future-swarm').addEventListener('click', (e) => {
+            const next = this.state.uClusterVis[15] > 0.5 ? 0.0 : 1.0;
+            this.state.uClusterVis[15] = next;
+            e.currentTarget.classList.toggle('active', next > 0.5);
+          });
+          document.getElementById('btn-clusters-all').addEventListener('click', () => {
+            this.state.uClusterVis.fill(1.0);
+            document.getElementById('tgl-future-swarm').classList.add('active');
+            this.renderChips();
+          });
+
+          document.getElementById('nc-close').addEventListener('click', () => this.clearFocus());
+          document.getElementById('nc-btn-enter').addEventListener('click', () => {
+            const i = this.state.focusNodeIndex;
+            if (i === null || !this.dataset) return;
+            const p = this.dataset.positions;
+            this.orbit.flyTo(p[i * 3], p[i * 3 + 1], p[i * 3 + 2], 12);
+          });
+          document.getElementById('nc-btn-pin').addEventListener('click', () => {
+            if (this.state.focusNodeIndex !== null) this.togglePin(this.state.focusNodeIndex);
+          });
+        }
+
+        resize() {
+          const w = window.innerWidth, h = window.innerHeight;
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.25) * this.state.dynamicScaleFactor;
+          this.renderer.resize(w, h, dpr);
+          this.labels.resize(w, h);
+          Mat4.perspective(this.projMat, (48 * Math.PI) / 180, w / Math.max(1, h), 0.08, 6000.0);
+        }
+
+        loop(now) {
+          const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrame) * 0.001));
+          this.lastFrame = now;
+          this.timeSec += dt;
+          if (this.state.injectPulse > 0) this.state.injectPulse = Math.max(0, this.state.injectPulse - dt * 0.28);
+
+          if (!this.contextLost) {
+            this.orbit.update(dt, now);
+            Mat4.lookAt(this.viewMat, this.orbit.eye, this.orbit.target, this.upVec);
+            Mat4.multiply(this.viewProjMat, this.projMat, this.viewMat);
+            this.renderer.render(this.state, this.viewProjMat, this.orbit.eye, this.orbit.right, this.orbit.up, this.timeSec);
+            this.labels.render(this.dataset, this.state, this.viewProjMat, this.orbit.radius);
+          }
+
+          this.fpsAcc += dt; this.fpsCnt++;
+          if (this.fpsAcc >= 0.35) {
+            const fps = Math.round(this.fpsCnt / this.fpsAcc);
+            const el = document.getElementById('stat-fps');
+            el.textContent = String(fps);
+            el.classList.toggle('mid', fps >= 30 && fps < 50);
+            el.classList.toggle('low', fps < 30);
+            this.fpsAcc = 0; this.fpsCnt = 0;
+          }
+          requestAnimationFrame((t) => this.loop(t));
+        }
+      }
+
+      window.addEventListener('load', () => new ConnectomeLabV5());
+    })();
+  </script>
+</body>
+</html>
