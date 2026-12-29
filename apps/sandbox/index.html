@@ -259,6 +259,13 @@
             <button class="seg-btn" data-theme="metallic">Metálica</button>
             <button class="seg-btn" data-theme="blackhole">Agujeros</button>
           </div>
+          <h3 class="group-title" style="margin-top:10px;">Paleta</h3>
+          <div class="seg-grid-4" style="margin-bottom:7px;">
+            <button class="seg-btn active" data-palette="cosmic">Cósmica</button>
+            <button class="seg-btn" data-palette="oklch">OKLCH</button>
+            <button class="seg-btn" data-palette="holo-neuronal">Holo Neuronal</button>
+            <button class="seg-btn" data-palette="sinapsis-bio">Sinapsis Bio</button>
+          </div>
           <div class="toggle-grid">
             <button class="toggle-btn full" id="tgl-galaxy"><span>Galaxia Estelar</span><span class="ind"></span></button>
           </div>
@@ -301,6 +308,26 @@
           <div class="slider-row">
             <div class="slider-head"><span class="slider-label">Aligerado Macro</span><span class="slider-val" id="val-thinning">0.70</span></div>
             <div class="slider-wrap"><input type="range" id="ctrl-thinning" min="0.00" max="1.00" step="0.01" value="0.70" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Jerarquía de hubs</span><span class="slider-val" id="val-hub-hierarchy">0.60</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-hub-hierarchy" min="0.00" max="1.00" step="0.01" value="0.60" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Pulsos sinápticos</span><span class="slider-val" id="val-synaptic-pulse">0.45</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-synaptic-pulse" min="0.00" max="1.00" step="0.01" value="0.45" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Anillos holográficos</span><span class="slider-val" id="val-holo-rings">0.50</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-holo-rings" min="0.00" max="1.00" step="0.01" value="0.50" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Profundidad atmosférica</span><span class="slider-val" id="val-depth-atten">0.45</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-depth-atten" min="0.00" max="1.00" step="0.01" value="0.45" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Bloom selectivo</span><span class="slider-val" id="val-bloom">0.40</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-bloom" min="0.00" max="1.00" step="0.01" value="0.40" /></div>
           </div>
           <div class="slider-row">
             <div class="slider-head"><span class="slider-label">Grosor de fibras</span><span class="slider-val" id="val-edge-width">0.72×</span></div>

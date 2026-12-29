@@ -16,6 +16,7 @@ import {
   type SimulationState,
   type SphereStyle,
   type ValueCoalescerOptions,
+  type ColorPaletteMode,
   type VisualThemeId,
 } from '@core-graph';
 import {
@@ -742,13 +743,30 @@ class SandboxApp {
         document.querySelectorAll<HTMLButtonElement>('[data-theme]').forEach((x) => x.classList.remove('active'));
         b.classList.add('active');
         const visualTheme = (b.dataset.theme ?? 'obsidian') as VisualThemeId;
+        const currentPalette = this.engine.getThemeConfig().colorPalette ?? 'cosmic';
+        const keepExplicit = currentPalette === 'holo-neuronal' || currentPalette === 'sinapsis-bio';
         this.engine.updateTheme({
           visualTheme,
-          colorPalette: visualTheme === 'metallic' ? 'metallic' : visualTheme === 'obsidian' ? 'oklch' : 'cosmic',
+          colorPalette: keepExplicit
+            ? currentPalette
+            : visualTheme === 'metallic'
+              ? 'metallic'
+              : visualTheme === 'obsidian'
+                ? 'oklch'
+                : 'cosmic',
           sphereStyle: visualTheme === 'blackhole' ? 5 : (this.engine.getThemeConfig().sphereStyle === 5 ? 1 : this.engine.getThemeConfig().sphereStyle),
         });
         if (visualTheme === 'blackhole') this.setSphereStyle(5);
         this.showToast(`Tema: ${b.textContent ?? visualTheme}`);
+      });
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-palette]').forEach((b) => {
+      b.addEventListener('click', () => {
+        document.querySelectorAll<HTMLButtonElement>('[data-palette]').forEach((x) => x.classList.remove('active'));
+        b.classList.add('active');
+        const colorPalette = (b.dataset.palette ?? 'cosmic') as ColorPaletteMode;
+        this.engine.updateTheme({ colorPalette });
+        this.showToast(`Paleta: ${b.textContent ?? colorPalette}`);
       });
     });
     byId<HTMLButtonElement>('tgl-galaxy').addEventListener('click', (e) => {
@@ -775,6 +793,11 @@ class SandboxApp {
     bindSimSlider('ctrl-bundling', 'val-bundling', (edgeBundling) => this.engine.updateTheme({ edgeBundling }), (v) => v.toFixed(2));
     bindSimSlider('ctrl-leaf-orbit', 'val-leaf-orbit', (leafOrbit) => this.engine.updateTheme({ leafOrbit }), (v) => v.toFixed(2));
     bindSimSlider('ctrl-thinning', 'val-thinning', (edgeThinning) => this.engine.updateTheme({ edgeThinning }), (v) => v.toFixed(2));
+    bindSimSlider('ctrl-hub-hierarchy', 'val-hub-hierarchy', (hubHierarchy) => this.engine.updateTheme({ hubHierarchy }), (v) => v.toFixed(2));
+    bindSimSlider('ctrl-synaptic-pulse', 'val-synaptic-pulse', (synapticPulse) => this.engine.updateTheme({ synapticPulse }), (v) => v.toFixed(2));
+    bindSimSlider('ctrl-holo-rings', 'val-holo-rings', (holoRings) => this.engine.updateTheme({ holoRings }), (v) => v.toFixed(2));
+    bindSimSlider('ctrl-depth-atten', 'val-depth-atten', (depthAttenuation) => this.engine.updateTheme({ depthAttenuation }), (v) => v.toFixed(2));
+    bindSimSlider('ctrl-bloom', 'val-bloom', (bloom) => this.engine.updateTheme({ bloom }), (v) => v.toFixed(2));
     bindSimSlider('ctrl-edge-width', 'val-edge-width', (edgeWidth) => this.engine.updateTheme({ edgeWidth }), (v) => `${v.toFixed(2)}×`);
     bindSimSlider('ctrl-fog', 'val-fog', (fogDensity) => this.engine.updateTheme({ fogDensity }), (v) => v.toFixed(2));
     bindSimSlider('ctrl-budget', 'val-budget', (pct) => this.engine.updateFilters({ edgeBudget: pct / 100 }), (v) => `${Math.round(v)}%`);

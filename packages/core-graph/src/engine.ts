@@ -14,6 +14,7 @@ import { pickNodeAtScreen } from './interaction/picking';
 import { SemanticLabelOverlay } from './renderer/labels2d';
 import { WebGL2RendererBackend } from './renderer/webgl2-backend';
 import { applyGalaxiaEstelarLayout, getDisplayPositions } from './visual/galaxy';
+import { resolveEffectivePaletteMode, resolveHoloBackground } from './visual/palettes';
 import {
   DEFAULT_CAMERA_STATE,
   DEFAULT_FILTER_STATE,
@@ -140,7 +141,7 @@ export class ConnectomeEngine {
       this.ownsCanvas = true;
     }
 
-    this.canvas.style.backgroundColor = this.theme.backgroundColorHex;
+    this.applyCanvasBackground();
     this.canvas.style.touchAction = 'none';
 
     if (options.labelCanvas) {
@@ -497,7 +498,7 @@ export class ConnectomeEngine {
   public updateTheme(patch: Partial<GraphThemeConfig>): void {
     this.assertNotDisposed();
     this.theme = { ...this.theme, ...patch };
-    this.canvas.style.backgroundColor = this.theme.backgroundColorHex;
+    this.applyCanvasBackground();
     if (patch.baseDpr !== undefined) {
       this.resize();
     }
@@ -511,6 +512,11 @@ export class ConnectomeEngine {
       if (patch.edgeBundling !== undefined) layoutPatch.edgeBundling = this.theme.edgeBundling ?? 0.68;
       this.simulation?.setLayoutVisuals?.(layoutPatch);
     }
+  }
+
+  private applyCanvasBackground(): void {
+    const palette = resolveEffectivePaletteMode(this.theme);
+    this.canvas.style.backgroundColor = resolveHoloBackground(palette, this.theme.backgroundColorHex);
   }
 
   private rebuildVisualOverlay(): void {

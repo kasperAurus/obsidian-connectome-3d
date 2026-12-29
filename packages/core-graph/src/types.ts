@@ -23,7 +23,7 @@ export type SphereStyle = 0 | 1 | 2 | 3 | 4 | 5;
 
 export type VisualThemeId = 'obsidian' | 'cosmic' | 'metallic' | 'blackhole';
 
-export type ColorPaletteMode = 'cosmic' | 'metallic' | 'stellar' | 'oklch';
+export type ColorPaletteMode = 'cosmic' | 'metallic' | 'stellar' | 'oklch' | 'holo-neuronal' | 'sinapsis-bio';
 
 export type LayoutMode = 'organic' | 'galactic';
 
@@ -272,6 +272,18 @@ export interface GraphThemeConfig {
   leafOrbit?: number;
   /** Aligerado de capilares de hoja en zoom Macro. */
   edgeThinning?: number;
+  /** Jerarquía gravitacional de hubs y rim Fresnel holográfico. */
+  hubHierarchy?: number;
+  /** Intensidad de pulsos sinápticos ambientales en GPU. */
+  synapticPulse?: number;
+  /** Opacidad de anillos/campos holográficos en Macro. */
+  holoRings?: number;
+  /** Atenuación atmosférica detrás del plano focal. */
+  depthAttenuation?: number;
+  /** Bloom selectivo HDR (0 = ruta exacta de Fase 3B). */
+  bloom?: number;
+  /** Umbral de luma para el bright-pass del bloom. */
+  bloomThreshold?: number;
 }
 
 export interface TopologySimConfig {
@@ -496,6 +508,12 @@ export const DEFAULT_THEME_CONFIG: GraphThemeConfig = {
   edgeBundling: 0.68,
   leafOrbit: 0.80,
   edgeThinning: 0.70,
+  hubHierarchy: 0.60,
+  synapticPulse: 0.45,
+  holoRings: 0.50,
+  depthAttenuation: 0.45,
+  bloom: 0.40,
+  bloomThreshold: 0.85,
   defaultClusterPalette: [
     '#D91E36',
     '#1D56E8',

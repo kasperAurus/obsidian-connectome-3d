@@ -45,6 +45,48 @@ export function sampleCoreToThreadGradient(core: RgbTuple, thread: RgbTuple, t: 
   return lerpRgb(core, thread, t);
 }
 
+function clamp01(x: number): number {
+  return Math.max(0, Math.min(1, x));
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp01((x - edge0) / Math.max(1e-8, edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
+/** Soft-knee del bright-pass: 0 bajo T, 1 a partir de T+0.25. */
+export function bloomSoftKneeWeight(luma: number, threshold: number): number {
+  const T = Math.max(0, threshold);
+  return smoothstep(T, T + 0.25, luma);
+}
+
+/** Suma el bloom al HDR antes de la compresión de pico. `uBloom = 0` deja el HDR intacto. */
+export function composeBloomedHdr(hdr: number, bloom: number, uBloom: number): number {
+  return Math.max(0, hdr) + Math.max(0, bloom) * Math.max(0, uBloom) * 0.9;
+}
+
+/** Compresión de pico del pase de tonemap (idéntica al shader). Acotada a 0.985. */
+export function tonemapPeak(hdrPeak: number, hdrGain = 1.38, coreSoften = 1.05): number {
+  const peak = Math.max(0, hdrPeak);
+  if (peak <= 0.0001) return 0;
+  const x = peak * hdrGain;
+  const soft = x / (1.0 + Math.pow(x, 0.86) * Math.max(0.05, coreSoften));
+  const logDetail = Math.log(1.0 + x * 0.55) / (Math.log(1.0 + x * 0.55) + 1.55);
+  const mixed = soft + (logDetail - soft) * (0.32 * smoothstep(0.75, 5.5, x));
+  return Math.max(0, Math.min(0.985, mixed));
+}
+
+/** `depthT` atmosférico: 0 en el plano focal, crece detrás de la cámara. */
+export function depthAttenuationT(dist: number, dRef: number, uDepthAtten: number): number {
+  const atten = Math.max(0, uDepthAtten);
+  return 1 - Math.exp(-Math.max(0, dist - dRef) * 0.0035 * atten);
+}
+
+/** Multiplicador de brillo Z: 1 en el plano focal. */
+export function depthBrightnessFactor(dist: number, dRef: number, uDepthAtten: number): number {
+  return 1 - 0.35 * depthAttenuationT(dist, dRef, uDepthAtten);
+}
+
 /** Rechaza colores pastel: exige saturación alta y luminosidad contenida. */
 export function isNonPastelRgb(rgb: RgbTuple): boolean {
   const r = rgb[0];
