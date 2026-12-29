@@ -419,12 +419,10 @@ export function runRecursiveLeidenSplit(
   let splitCount = 0;
 
   for (let depth = 0; depth < maxDepth; depth++) {
-    if (currentCount >= maxClusters) break;
-
-    const sizes = new Uint32Array(currentCount);
+    const sizes = new Uint32Array(Math.max(currentCount, maxClusters));
     for (let i = 0; i < nodeCount; i++) {
       const c = labels[i]!;
-      if (c < currentCount) sizes[c] = sizes[c]! + 1;
+      if (c < sizes.length) sizes[c] = sizes[c]! + 1;
     }
 
     let target = -1;
@@ -437,6 +435,49 @@ export function runRecursiveLeidenSplit(
       }
     }
     if (target < 0) break;
+
+    if (currentCount >= maxClusters) {
+      let donor = -1;
+      let donorSize = nodeCount + 1;
+      for (let c = 0; c < currentCount; c++) {
+        if (c === target || sizes[c]! <= 0) continue;
+        if (sizes[c]! < donorSize) {
+          donor = c;
+          donorSize = sizes[c]!;
+        }
+      }
+      if (donor < 0) break;
+      let host = -1;
+      let hostSize = nodeCount + 1;
+      for (let c = 0; c < currentCount; c++) {
+        if (c === target || c === donor || sizes[c]! <= 0) continue;
+        if (sizes[c]! < hostSize) {
+          host = c;
+          hostSize = sizes[c]!;
+        }
+      }
+      if (host < 0) break;
+      for (let i = 0; i < nodeCount; i++) {
+        if (labels[i] === donor) labels[i] = host;
+      }
+      const compacted = compactClusterIds(labels, currentCount, maxClusters);
+      labels.set(compacted.ids);
+      currentCount = compacted.count;
+      sizes.fill(0);
+      target = -1;
+      targetSize = 0;
+      for (let i = 0; i < nodeCount; i++) {
+        const c = labels[i]!;
+        if (c < sizes.length) sizes[c] = sizes[c]! + 1;
+      }
+      for (let c = 0; c < currentCount; c++) {
+        if (sizes[c]! >= minSize && sizes[c]! > targetSize) {
+          target = c;
+          targetSize = sizes[c]!;
+        }
+      }
+      if (target < 0) break;
+    }
 
     const members: number[] = [];
     for (let i = 0; i < nodeCount; i++) {

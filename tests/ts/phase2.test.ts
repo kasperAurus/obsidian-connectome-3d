@@ -151,6 +151,31 @@ describe('Leiden recursivo determinista', () => {
     const maxShare = Math.max(...Array.from(sizes)) / graph.nodeCount;
     assert.ok(maxShare < 0.42, `maxShare=${maxShare}`);
   });
+
+  it('parte un campo fusionado aunque L1 ya ocupe 14 slots', () => {
+    const graph = buildFourteenSlotOversizedGraph();
+    const baseIds = new Uint32Array(graph.nodeCount);
+    // 13 comunidades pequeñas + 1 campo fusionado enorme (slot 13)
+    for (let i = 0; i < graph.nodeCount; i++) {
+      baseIds[i] = i < 48 ? 13 : 1 + ((i - 48) % 13);
+    }
+    const split = runRecursiveLeidenSplit(
+      graph.nodeCount,
+      graph.offsets,
+      graph.neighbors,
+      graph.weights,
+      baseIds,
+      14,
+      { seed: 77, maxClusters: 14, oversizedFraction: 0.28, gamma: 1.35 },
+    );
+    assert.ok(split.splitCount >= 1, `splitCount=${split.splitCount}`);
+    const sizes = new Uint32Array(split.countL1);
+    for (let i = 0; i < graph.nodeCount; i++) {
+      sizes[split.clusterL1[i]!] = sizes[split.clusterL1[i]!]! + 1;
+    }
+    const maxShare = Math.max(...Array.from(sizes)) / graph.nodeCount;
+    assert.ok(maxShare < 0.40, `maxShare=${maxShare}`);
+  });
 });
 
 describe('Galaxia Estelar con coherencia semántica', () => {
@@ -275,6 +300,41 @@ function buildOversizedCommunityGraph(): {
     addEdge(s, g0s + g, 0.08);
   }
 
+  return csrFromAdj(adj);
+}
+
+function buildFourteenSlotOversizedGraph(): {
+  nodeCount: number;
+  offsets: Uint32Array;
+  neighbors: Uint32Array;
+  weights: Float32Array;
+} {
+  const nodeCount = 48 + 13 * 6;
+  const adj: Array<Array<{ v: number; w: number }>> = Array.from({ length: nodeCount }, () => []);
+  const rng = createDeterministicRng(123);
+  const addEdge = (a: number, b: number, w: number): void => {
+    if (a === b) return;
+    adj[a]!.push({ v: b, w });
+    adj[b]!.push({ v: a, w });
+  };
+  const sub = 16;
+  for (let s = 0; s < 3; s++) {
+    const a0 = s * sub;
+    const a1 = a0 + sub;
+    for (let i = a0; i < a1; i++) {
+      for (let j = i + 1; j < a1; j++) {
+        if (rng() < 0.58) addEdge(i, j, 0.84);
+      }
+    }
+  }
+  addEdge(1, 17, 0.16);
+  addEdge(17, 33, 0.16);
+  for (let g = 0; g < 13; g++) {
+    const s = 48 + g * 6;
+    for (let i = s; i < s + 6; i++) {
+      for (let j = i + 1; j < s + 6; j++) addEdge(i, j, 0.8);
+    }
+  }
   return csrFromAdj(adj);
 }
 

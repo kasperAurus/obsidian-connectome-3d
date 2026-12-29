@@ -392,11 +392,12 @@ export class ConnectomeEngine {
       nodeCount: b.nodeCount,
       positions: b.nodePositions,
       clusterIds: b.nodeClusterIds,
-      clusterCount: Math.max(1, b.clusterCount),
+      clusterCount: Math.max(16, b.clusterCount),
       outPositions: this.dataset.visualPositions,
       outCentroids: this.dataset.visualCentroids,
       edgeCount: b.edgeCount,
       edgeSources: b.edgeSources,
+      edgeTargets: b.edgeTargets,
       edgeControlPoints: b.edgeControlPoints,
       outControlPoints: this.dataset.visualControlPoints,
     });

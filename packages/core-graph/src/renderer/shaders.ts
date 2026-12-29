@@ -202,7 +202,7 @@ void main() {
     ? (0.16 * (foc > 1.5 ? 2.8 : (foc < 0.5 ? 0.10 : 1.0)))
     : ((0.06 + w * 0.24) * uOpacity * lensAlphaScale * (foc > 2.5 ? 3.8 : (foc > 1.5 ? 2.8 : (foc < 0.5 ? 0.07 : 1.0))));
 
-  vec3 finalCol = hdrMap(baseCol * focusBoost, uHdrExposure);
+  vec3 finalCol = baseCol * focusBoost;
   if (uVisualTheme == 3) {
     finalCol *= 1.08;
     alphaBase *= 1.12;
@@ -385,16 +385,31 @@ void main() {
   float bright = vFocus > 3.5 ? 2.65 : (vFocus > 2.5 ? 2.45 : (vFocus > 1.5 ? 1.75 : (vFocus < 0.5 ? 0.14 : (0.55 + uIdleBright * 1.45))));
   float alpha = (vFocus < 0.5 ? 0.15 : uOpacity) * aa * mix(0.35, 1.0, vFog);
 
+  if (uVisualTheme == 3) {
+    float core = 1.0 - smoothstep(0.34, 0.48, r);
+    float halo = exp(-pow((r - 0.68) / 0.16, 2.0));
+    vec3 darkCore = vec3(0.018, 0.020, 0.028);
+    vec3 bhCol = mix(baseCol * halo * 1.35, darkCore, core);
+    float bhAlpha = max(core * 0.96, halo * 0.88) * aa * mix(0.45, 1.0, vFog);
+    if (isPinned) {
+      float pinRing = smoothstep(0.70, 0.84, r) * (1.0 - smoothstep(0.88, 0.99, r));
+      bhCol = mix(bhCol, vec3(1.0, 0.84, 0.28) * 1.4, pinRing);
+      bhAlpha = max(bhAlpha, pinRing * 0.95);
+    }
+    fragColor = vec4(hdrMap(bhCol, uHdrExposure), clamp(bhAlpha, 0.0, 1.0));
+    return;
+  }
+
   if (vLod > 1.5 && uLodDebug < 0.5) {
     vec3 c = uSphereStyle == 2 && vFocus < 1.5 ? vec3(0.94) : baseCol;
-    fragColor = vec4(c * bright * (1.0 - r2 * 0.65) * mix(0.45, 1.0, vFog), alpha * (isFuture ? 0.55 : 0.92));
+    fragColor = vec4(hdrMap(c * bright * (1.0 - r2 * 0.65) * mix(0.45, 1.0, vFog), uHdrExposure), alpha * (isFuture ? 0.55 : 0.92));
     return;
   }
 
   if (vLod > 0.5 && uSphereStyle != 3) {
     float core = exp(-r2 * 2.6);
     vec3 c = (uSphereStyle == 2 && vFocus < 1.5 && !isPinned) ? vec3(0.96) : baseCol;
-    fragColor = vec4(mix(c * 0.55, c + vec3(0.25), core) * bright * mix(0.45, 1.0, vFog), alpha * (isFuture ? 0.55 : 0.92));
+    fragColor = vec4(hdrMap(mix(c * 0.55, c + vec3(0.25), core) * bright * mix(0.45, 1.0, vFog), uHdrExposure), alpha * (isFuture ? 0.55 : 0.92));
     return;
   }
 

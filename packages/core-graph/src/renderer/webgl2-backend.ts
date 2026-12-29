@@ -24,7 +24,7 @@ import {
   WIRE_VERTEX_SHADER,
 } from './shaders';
 import { getDisplayControlPoints, getDisplayPositions } from '../visual/galaxy';
-import { applyVisualPalette, visualThemeIndex } from '../visual/palettes';
+import { applyVisualPalette, getBlackHoleThemeConfig, visualThemeIndex } from '../visual/palettes';
 
 const LENS_INDEX: Record<LensMode, number> = {
   topics: 0,
@@ -555,6 +555,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
     const visualTheme = visualThemeIndex(theme.visualTheme);
     const hdrExposure = theme.hdrExposure ?? 1.08;
     const blackHole = visualTheme === 3;
+    const blackHoleCfg = blackHole ? getBlackHoleThemeConfig() : null;
 
     const hasPriorityOverlay =
       filters.focusNodeIndex !== null ||
@@ -616,6 +617,8 @@ export class WebGL2RendererBackend implements IRendererBackend {
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.LEQUAL);
         gl.depthMask(true);
+        gl.enable(gl.POLYGON_OFFSET_FILL);
+        gl.polygonOffset(1.0, (blackHoleCfg?.depthBias ?? 0.00085) * 1000);
       } else {
         gl.disable(gl.DEPTH_TEST);
         gl.depthMask(false);
@@ -653,6 +656,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       gl.bindVertexArray(this.vaoPts);
       gl.drawArrays(gl.POINTS, 0, ds.buffers.nodeCount);
       if (blackHole) {
+        gl.disable(gl.POLYGON_OFFSET_FILL);
         gl.depthMask(false);
         gl.disable(gl.DEPTH_TEST);
       }

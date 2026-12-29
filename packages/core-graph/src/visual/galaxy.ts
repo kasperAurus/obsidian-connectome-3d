@@ -28,6 +28,7 @@ export interface GalaxyLayoutInput {
   outCentroids?: Float32Array;
   edgeCount?: number;
   edgeSources?: Uint32Array;
+  edgeTargets?: Uint32Array;
   edgeControlPoints?: Float32Array;
   outControlPoints?: Float32Array;
 }
@@ -149,17 +150,29 @@ export function applyGalaxiaEstelarLayout(input: GalaxyLayoutInput): void {
   ) {
     for (let e = 0; e < edgeCount; e++) {
       const src = edgeSources[e]!;
-      const cid = src < nodeCount ? clusterIds[src]! : 0;
+      const dst = input.edgeTargets ? input.edgeTargets[e]! : src;
+      const c0 = src < nodeCount ? clusterIds[src]! : 0;
+      const c1 = dst < nodeCount ? clusterIds[dst]! : c0;
       const e3 = e * 3;
-      if (cid >= K || counts[cid]! === 0) {
+      const use0 = c0 < K && counts[c0]! > 0;
+      const use1 = c1 < K && counts[c1]! > 0;
+      if (!use0 && !use1) {
         outControlPoints[e3] = edgeControlPoints[e3]!;
         outControlPoints[e3 + 1] = edgeControlPoints[e3 + 1]!;
         outControlPoints[e3 + 2] = edgeControlPoints[e3 + 2]!;
         continue;
       }
-      outControlPoints[e3] = nx[cid]! + (edgeControlPoints[e3]! - cx[cid]!) * intraScale;
-      outControlPoints[e3 + 1] = ny[cid]! + (edgeControlPoints[e3 + 1]! - cy[cid]!) * intraScale;
-      outControlPoints[e3 + 2] = nz[cid]! + (edgeControlPoints[e3 + 2]! - cz[cid]!) * intraScale;
+      const a = use0 ? c0 : c1;
+      const b = use1 ? c1 : c0;
+      const ox = (cx[a]! + cx[b]!) * 0.5;
+      const oy = (cy[a]! + cy[b]!) * 0.5;
+      const oz = (cz[a]! + cz[b]!) * 0.5;
+      const px = (nx[a]! + nx[b]!) * 0.5;
+      const py = (ny[a]! + ny[b]!) * 0.5;
+      const pz = (nz[a]! + nz[b]!) * 0.5;
+      outControlPoints[e3] = px + (edgeControlPoints[e3]! - ox) * intraScale;
+      outControlPoints[e3 + 1] = py + (edgeControlPoints[e3 + 1]! - oy) * intraScale;
+      outControlPoints[e3 + 2] = pz + (edgeControlPoints[e3 + 2]! - oz) * intraScale;
     }
   }
 }
