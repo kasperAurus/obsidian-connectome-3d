@@ -91,6 +91,8 @@ export interface GraphNode {
   registro?: string;
   sourceId?: string;
   sourceSha256?: string;
+  /** ID de registro de clasificación (`ESC-0001`, `CHAT-0001`, …), independiente de la etiqueta visible. */
+  registryId?: string;
   typedOutgoing?: Array<{ predicate: string; targetId: string; targetLabel: string }>;
   typedIncoming?: Array<{ predicate: string; sourceId: string; sourceLabel: string }>;
 }

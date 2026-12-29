@@ -838,7 +838,8 @@ export class ConnectomeGraphView extends ItemView {
     const classLabel = node.ontologyClass ? `clase:${node.ontologyClass}` : typeLabel;
     const registroLabel = node.registro ? ` · reg:${node.registro}` : '';
     const subtipoLabel = node.subtipo ? ` · ${node.subtipo}` : '';
-    sub.textContent = `${cid === 15 ? 'Enjambre [[?]]' : (cl?.label ?? `Campo L${cid + 1}`)} · ${classLabel}${registroLabel}${subtipoLabel}`;
+    const registryLabel = node.registryId ? ` · id:${node.registryId}` : '';
+    sub.textContent = `${cid === 15 ? 'Enjambre [[?]]' : (cl?.label ?? `Campo L${cid + 1}`)} · ${classLabel}${registroLabel}${subtipoLabel}${registryLabel}`;
 
     if (node.sourceId || node.sourceSha256 || this.dataset.indiceMeta) {
       const prov = card.createDiv({ cls: 'c3d-card-sub' });

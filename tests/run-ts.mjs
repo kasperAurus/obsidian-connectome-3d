@@ -11,6 +11,7 @@ fs.mkdirSync(outDir, { recursive: true });
 const entries = [
   { src: 'tests/ts/graph.test.ts', out: 'graph.test.mjs' },
   { src: 'tests/ts/phase2.test.ts', out: 'phase2.test.mjs' },
+  { src: 'tests/ts/labels-private-indice.test.ts', out: 'labels-private-indice.test.mjs' },
 ];
 
 for (const entry of entries) {
@@ -30,7 +31,7 @@ for (const entry of entries) {
 
 const result = spawnSync(
   process.execPath,
-  ['--test', path.join(outDir, 'graph.test.mjs'), path.join(outDir, 'phase2.test.mjs')],
+  ['--test', path.join(outDir, 'graph.test.mjs'), path.join(outDir, 'phase2.test.mjs'), path.join(outDir, 'labels-private-indice.test.mjs')],
   { stdio: 'inherit' },
 );
 process.exit(result.status ?? 1);

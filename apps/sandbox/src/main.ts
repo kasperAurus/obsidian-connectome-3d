@@ -19,8 +19,8 @@ import {
 import {
   generateOrganicCorpus,
   injectIncrementalNotes,
-  parseJsonGraphDataset,
 } from './corpus';
+import { fetchPrivateIndice, parseSandboxGraphJson } from './private-indice';
 
 const SPHERE_STYLES: ReadonlyArray<{
   id: SphereStyle;
@@ -129,8 +129,30 @@ class SandboxApp {
 
     this.bindUI();
     this.bindDragAndDrop();
-    this.loadSyntheticCorpus(this.currentScale);
+    // Índice privado local (gitignored): si existe `/private-indice.json`, o si se pide
+    // `?source=private`, se simula con esos datos; si no, corpus sintético público.
+    const privateDs = await fetchPrivateIndice();
+    if (privateDs) {
+      this.applyLoadedDataset(privateDs);
+      this.showToast(`Índice local privado: ${privateDs.nodes.length} nodos · ${privateDs.edges.length} aristas`);
+    } else {
+      this.loadSyntheticCorpus(this.currentScale);
+      if (new URLSearchParams(window.location.search).get('source') === 'private') {
+        this.showToast('No se encontró /private-indice.json; mostrando corpus sintético');
+      }
+    }
     this.engine.startLoop();
+  }
+
+  private applyLoadedDataset(ds: GraphDataset): void {
+    this.clearPathState();
+    this.selectedIndex = null;
+    this.hideNodeCard();
+    this.dataset = ds;
+    this.engine.setDataset(ds);
+    this.renderClusterChips();
+    this.renderBreadcrumbs();
+    this.updateLegendBar();
   }
 
   private loadSyntheticCorpus(scale: number): void {
@@ -195,6 +217,11 @@ class SandboxApp {
           : (fl & NodeFlag.BRIDGE) !== 0
             ? 'Bisagra / Puente'
             : 'Nota';
+
+    const typeEl = byId<HTMLElement>('nc-type');
+    if (node.registryId && !typeEl.textContent?.includes(node.registryId)) {
+      typeEl.textContent = `${typeEl.textContent ?? ''} · id:${node.registryId}`;
+    }
 
     byId<HTMLElement>('nc-mass').textContent = (ds.buffers.nodeMasses[idx] ?? 1).toFixed(2);
     byId<HTMLElement>('nc-deg').textContent = String(node.degree);
@@ -490,7 +517,7 @@ class SandboxApp {
     const loadFile = async (file: File): Promise<void> => {
       try {
         const text = await file.text();
-        const ds = parseJsonGraphDataset(text, file.name);
+        const ds = parseSandboxGraphJson(text, file.name);
         this.clearPathState();
         this.selectedIndex = null;
         this.hideNodeCard();
@@ -529,6 +556,18 @@ class SandboxApp {
       if (file) void loadFile(file);
       fileInput.value = '';
     });
+
+    // "Cargar índice local": lee un `indice-maestro.json` elegido por el usuario solo en memoria.
+    const privateInput = document.getElementById('private-indice-input') as HTMLInputElement | null;
+    const privateBtn = document.getElementById('btn-load-private-indice');
+    if (privateInput && privateBtn) {
+      privateBtn.addEventListener('click', () => privateInput.click());
+      privateInput.addEventListener('change', () => {
+        const file = privateInput.files?.[0];
+        if (file) void loadFile(file);
+        privateInput.value = '';
+      });
+    }
   }
 
   private showToast(msg: string): void {

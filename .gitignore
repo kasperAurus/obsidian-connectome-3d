@@ -19,3 +19,8 @@ indice.json
 tests/.tmp/
 .env
 .env.local
+
+# Índices privados locales del sandbox (nunca versionar datos personales)
+apps/sandbox/public/private-indice.json
+apps/sandbox/public/private-*.json
+apps/sandbox/dist/private-*.json
