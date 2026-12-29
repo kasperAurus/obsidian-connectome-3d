@@ -307,7 +307,8 @@ input[type="range"]::-moz-range-thumb { width: 17px; height: 17px; border-radius
   input[type="range"]::-moz-range-thumb { width: 21px; height: 21px; }
   body.panel-open-mobile .node-card.open, body.panel-open-mobile .bottom-left { display: none; }
   .hide-xs { display: none; }
-  .hud-btn { padding: 0 8px; }
+  .hud-btn { padding: 0 8px; min-height: 44px; min-width: 44px; height: 44px; }
+  .seg-btn, .action-btn, .toggle-btn { min-height: 44px; }
   .hud-pill { padding: 0 7px; }
   .sub-bars { max-width: calc(100vw - 16px); }
 }

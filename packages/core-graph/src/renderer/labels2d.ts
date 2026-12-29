@@ -96,7 +96,9 @@ export class SemanticLabelOverlay {
     ctx.clearRect(0, 0, viewW, viewH);
 
     const { clusters, nodes, buffers } = dataset;
-    const pos = buffers.nodePositions;
+    const pos = dataset.visualPositions && dataset.visualPositions.length === buffers.nodePositions.length
+      ? dataset.visualPositions
+      : buffers.nodePositions;
     const nf = buffers.nodeFocusState;
     const flags = buffers.nodeFlags;
     const bridge = buffers.nodeBridgeScore;
@@ -123,12 +125,21 @@ export class SemanticLabelOverlay {
         const c = clusters[k];
         if (!c || c.enabled === false) continue;
         if (filters.roiMode && !c.roiSelected) continue;
+        const cx = dataset.visualCentroids && dataset.visualCentroids.length >= (k + 1) * 3
+          ? dataset.visualCentroids[k * 3]!
+          : c.centroid[0];
+        const cy = dataset.visualCentroids && dataset.visualCentroids.length >= (k + 1) * 3
+          ? dataset.visualCentroids[k * 3 + 1]!
+          : c.centroid[1];
+        const cz = dataset.visualCentroids && dataset.visualCentroids.length >= (k + 1) * 3
+          ? dataset.visualCentroids[k * 3 + 2]!
+          : c.centroid[2];
         if (
           !projectWorldToScreen(
             viewProj,
-            c.centroid[0],
-            c.centroid[1],
-            c.centroid[2],
+            cx,
+            cy,
+            cz,
             viewW,
             viewH,
             p,

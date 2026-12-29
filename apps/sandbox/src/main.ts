@@ -14,6 +14,7 @@ import {
   type RoiBridgeDiagnostic,
   type SimulationState,
   type SphereStyle,
+  type VisualThemeId,
 } from '@core-graph';
 import {
   generateOrganicCorpus,
@@ -95,7 +96,7 @@ class SandboxApp {
       callbacks: {
         onCommunitiesReady: (ds, q) => {
           this.dataset = ds;
-          this.engine.getRenderer()?.uploadDataset(ds);
+          this.engine.refreshRendererDataset(ds);
           this.engine.recomputeFocusMasks();
           this.renderClusterChips();
           this.updateLegendBar();
@@ -429,7 +430,7 @@ class SandboxApp {
     if (!this.dataset) return;
     const result = injectIncrementalNotes(this.dataset, 50);
     this.dataset = result.dataset;
-    this.engine.getRenderer()?.uploadDataset(result.dataset);
+    this.engine.refreshRendererDataset(result.dataset);
     this.engine.updateTheme({ injectPulse: 1.0 });
     this.driver.updateIncremental(
       result.dataset,
@@ -669,6 +670,22 @@ class SandboxApp {
     document.querySelectorAll<HTMLButtonElement>('[data-sphere]').forEach((b) => {
       b.addEventListener('click', () => this.setSphereStyle(Number(b.dataset.sphere) as SphereStyle));
     });
+    document.querySelectorAll<HTMLButtonElement>('[data-theme]').forEach((b) => {
+      b.addEventListener('click', () => {
+        document.querySelectorAll<HTMLButtonElement>('[data-theme]').forEach((x) => x.classList.remove('active'));
+        b.classList.add('active');
+        const visualTheme = (b.dataset.theme ?? 'obsidian') as VisualThemeId;
+        this.engine.updateTheme({ visualTheme });
+        this.showToast(`Tema: ${b.textContent ?? visualTheme}`);
+      });
+    });
+    byId<HTMLButtonElement>('tgl-galaxy').addEventListener('click', (e) => {
+      const next = !this.engine.getThemeConfig().galaxiaEstelar;
+      this.engine.updateTheme({ galaxiaEstelar: next });
+      (e.currentTarget as HTMLButtonElement).classList.toggle('active', next);
+      this.showToast(next ? 'Galaxia Estelar activa' : 'Layout físico restaurado');
+    });
+
     document.querySelectorAll<HTMLButtonElement>('[data-blend]').forEach((b) => {
       b.addEventListener('click', () => {
         document.querySelectorAll<HTMLButtonElement>('[data-blend]').forEach((x) => x.classList.remove('active'));

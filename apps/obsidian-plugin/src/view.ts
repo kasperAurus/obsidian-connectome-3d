@@ -18,6 +18,7 @@ import {
   type SimulationState,
   type SphereStyle,
   type TopologySimConfig,
+  type VisualThemeId,
 } from '@core-graph';
 import { ItemView, Menu, Platform, Scope, type TAbstractFile, type TFile, type WorkspaceLeaf } from 'obsidian';
 import { INLINE_WORKER_CODE } from 'virtual:connectome-worker';
@@ -170,6 +171,8 @@ export class ConnectomeGraphView extends ItemView {
         edgeCurvature: settings.edgeCurvature,
         breathingAmplitude: settings.breathingEnabled ? 0.24 : 0,
         lodDebug: settings.lodDebug,
+        visualTheme: settings.visualTheme ?? 'obsidian',
+        galaxiaEstelar: settings.galaxiaEstelar ?? false,
       },
       filters: {
         lensMode: settings.lensMode,
@@ -324,7 +327,7 @@ export class ConnectomeGraphView extends ItemView {
           this.workerFallbackTimer = null;
         }
         this.dataset = updatedDs;
-        this.engine?.getRenderer()?.uploadDataset(updatedDs);
+        this.engine?.refreshRendererDataset(updatedDs);
         this.engine?.recomputeFocusMasks();
         this.renderClusterChips();
         this.updateLegendBar();
@@ -390,7 +393,7 @@ export class ConnectomeGraphView extends ItemView {
       callbacks: {
         onCommunitiesReady: (updatedDs, q) => {
           this.dataset = updatedDs;
-          this.engine?.getRenderer()?.uploadDataset(updatedDs);
+          this.engine?.refreshRendererDataset(updatedDs);
           this.engine?.recomputeFocusMasks();
           this.renderClusterChips();
           this.updateLegendBar();
@@ -487,7 +490,7 @@ export class ConnectomeGraphView extends ItemView {
     if (!diff.hasStructuralChanges) return;
 
     this.dataset = diff.dataset;
-    this.engine.getRenderer()?.uploadDataset(diff.dataset);
+    this.engine.refreshRendererDataset(diff.dataset);
     this.engine.updateTheme({ injectPulse: 1.0 });
 
     if (this.driver?.updateIncremental) {
@@ -1556,6 +1559,39 @@ export class ConnectomeGraphView extends ItemView {
     this.blendSegButtons.set('additive', btnAdd);
     this.registerDomEvent(btnChrom, 'click', () => this.setBlendMode(false));
     this.registerDomEvent(btnAdd, 'click', () => this.setBlendMode(true));
+
+    const blkTheme = paneRed.createDiv({ cls: 'c3d-section' });
+    blkTheme.createDiv({ cls: 'c3d-sec-title', text: 'Tema visual y Galaxia Estelar' });
+    const themeGrid = blkTheme.createDiv({ cls: 'c3d-seg-2 c3d-mt-sm' });
+    const themeButtons = new Map<VisualThemeId, HTMLButtonElement>();
+    const themeDefs: Array<{ id: VisualThemeId; label: string }> = [
+      { id: 'obsidian', label: 'Obsidiana' },
+      { id: 'cosmic', label: 'Cósmica' },
+      { id: 'metallic', label: 'Metálica' },
+      { id: 'blackhole', label: 'Agujeros' },
+    ];
+    for (const def of themeDefs) {
+      const btn = themeGrid.createEl('button', {
+        cls: 'c3d-seg-btn' + ((settings.visualTheme ?? 'obsidian') === def.id ? ' is-active' : ''),
+        text: def.label,
+      });
+      themeButtons.set(def.id, btn);
+      this.registerDomEvent(btn, 'click', () => {
+        themeButtons.forEach((b, id) => b.toggleClass('is-active', id === def.id));
+        this.engine?.updateTheme({ visualTheme: def.id });
+        this.queueSaveSettings({ visualTheme: def.id });
+      });
+    }
+    const galaxyBtn = blkTheme.createEl('button', {
+      cls: 'c3d-seg-btn c3d-mt-sm' + (settings.galaxiaEstelar ? ' is-active' : ''),
+      text: 'Galaxia Estelar',
+    });
+    this.registerDomEvent(galaxyBtn, 'click', () => {
+      const next = !(this.engine?.getThemeConfig().galaxiaEstelar ?? false);
+      galaxyBtn.toggleClass('is-active', next);
+      this.engine?.updateTheme({ galaxiaEstelar: next });
+      this.queueSaveSettings({ galaxiaEstelar: next });
+    });
 
     const blkFibers = paneRed.createDiv({ cls: 'c3d-section' });
     blkFibers.createDiv({ cls: 'c3d-sec-title', text: 'Fibras HEB, Niebla y Presupuesto' });

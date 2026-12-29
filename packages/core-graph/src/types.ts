@@ -20,6 +20,8 @@ export type LensMode = 'topics' | 'recency' | 'bridges' | 'density' | 'classes';
 
 export type SphereStyle = 0 | 1 | 2 | 3 | 4;
 
+export type VisualThemeId = 'obsidian' | 'cosmic' | 'metallic' | 'blackhole';
+
 /** Bitmask para `GraphSimulationBuffers.nodeFlags` (Uint8Array). */
 export const NodeFlag = {
   NONE: 0,
@@ -168,6 +170,10 @@ export interface GraphDataset {
   clusters: FieldCluster[];
   buffers: GraphSimulationBuffers;
   csr?: CsrAdjacency;
+  /** Overlay visual (Galaxia Estelar). El layout físico permanece en `buffers.nodePositions`. */
+  visualPositions?: Float32Array;
+  visualControlPoints?: Float32Array;
+  visualCentroids?: Float32Array;
   generatedAt: number;
   ontologyVersion?: number;
   indiceMeta?: {
@@ -235,6 +241,9 @@ export interface GraphThemeConfig {
   lodDebug?: boolean;
   baseDpr?: number;
   injectPulse?: number;
+  visualTheme?: VisualThemeId;
+  galaxiaEstelar?: boolean;
+  hdrExposure?: number;
 }
 
 export interface TopologySimConfig {
@@ -442,6 +451,9 @@ export const DEFAULT_THEME_CONFIG: GraphThemeConfig = {
   lodDebug: false,
   baseDpr: 1.25,
   injectPulse: 0.0,
+  visualTheme: 'obsidian',
+  galaxiaEstelar: false,
+  hdrExposure: 1.08,
   defaultClusterPalette: [
     '#38BDF8',
     '#A855F7',

@@ -172,7 +172,9 @@ export function computeFocusAndLensMasks(
         frontier = next;
       }
     } else {
-      const pos = b.nodePositions;
+      const pos = dataset.visualPositions && dataset.visualPositions.length === b.nodePositions.length
+        ? dataset.visualPositions
+        : b.nodePositions;
       const rx = pos[root * 3]!;
       const ry = pos[root * 3 + 1]!;
       const rz = pos[root * 3 + 2]!;

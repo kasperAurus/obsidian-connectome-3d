@@ -1,4 +1,4 @@
-import type { FocusMode, LensMode, SphereStyle } from '@core-graph';
+import type { FocusMode, LensMode, SphereStyle, VisualThemeId } from '@core-graph';
 import { Plugin, type WorkspaceLeaf } from 'obsidian';
 import { ConnectomeGraphView, VIEW_TYPE_CONNECTOME } from './view';
 
@@ -20,6 +20,8 @@ export interface ConnectomePluginSettings {
   minEdgeWeight: number;
   breathingEnabled: boolean;
   showSynapticPulses: boolean;
+  visualTheme: VisualThemeId;
+  galaxiaEstelar: boolean;
   // Lentes y foco
   lensMode: LensMode;
   focusMode: FocusMode;
@@ -51,6 +53,8 @@ export const DEFAULT_CONNECTOME_SETTINGS: ConnectomePluginSettings = {
   minEdgeWeight: 0.12,
   breathingEnabled: true,
   showSynapticPulses: true,
+  visualTheme: 'obsidian',
+  galaxiaEstelar: false,
   lensMode: 'topics',
   focusMode: 'global',
   focusHops: 1,

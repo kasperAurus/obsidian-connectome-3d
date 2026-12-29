@@ -1,6 +1,6 @@
 /**
  * Shaders WebGL2 (GLSL 300 es) unificados v4 + v5:
- * - Fibras Bézier cuadráticas instanciadas (6 segmentos / 7 vértices) con HEB
+ * - Fibras Bézier cuadráticas instanciadas (16 segmentos / 17 vértices) con HEB
  * - 4 Lentes Analíticas en GPU sin mover nodos (Temas, Recencia, Puentes, Densidad)
  * - Direccionalidad en foco (← Entrantes cian, → Salientes ámbar, ⇄ Bidireccionales violeta)
  * - Pulsos direccionales para Pathfinder A → B
@@ -13,7 +13,8 @@
  *  EdgeKindFlag: EXPLICIT=1, EMBED=2, SHARED_TAG=4, SEMANTIC=8, BIDIRECTIONAL=16, FUTURE_LINK=32
  */
 
-export const EDGE_BEZIER_VERTS = 7;
+export const EDGE_BEZIER_SEGMENTS = 16;
+export const EDGE_BEZIER_VERTS = EDGE_BEZIER_SEGMENTS + 1;
 
 const LENS_GLSL_FN = `
 vec3 recencyColor(float r) {
@@ -45,6 +46,48 @@ vec3 breathe(vec3 p, float t, float phase, float amp) {
   float s = sin(t * 0.72 + phase) * amp;
   return p + vec3(s * 0.4, s, -s * 0.35);
 }
+
+vec3 reinhardTone(vec3 c, float exposure) {
+  vec3 x = max(c, vec3(0.0)) * max(exposure, 0.05);
+  return x / (vec3(1.0) + x);
+}
+
+vec3 acesTone(vec3 x) {
+  vec3 v = max(x, vec3(0.0));
+  return clamp((v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14), 0.0, 1.0);
+}
+
+vec3 hdrMap(vec3 c, float exposure) {
+  vec3 mapped = mix(reinhardTone(c, exposure), acesTone(c * exposure), 0.42);
+  float energy = mapped.r + mapped.g + mapped.b;
+  if (energy > 1.08) mapped *= 1.08 / energy;
+  return mapped;
+}
+
+vec3 coreToThread(vec3 threadCol, float t) {
+  float endpoint = max(1.0 - t, t);
+  vec3 coreCol = mix(threadCol, vec3(1.0), 0.18) * 1.06;
+  return mix(threadCol, coreCol, endpoint * 0.72);
+}
+`;
+
+const HDR_GLSL_FN = `
+vec3 reinhardTone(vec3 c, float exposure) {
+  vec3 x = max(c, vec3(0.0)) * max(exposure, 0.05);
+  return x / (vec3(1.0) + x);
+}
+
+vec3 acesTone(vec3 x) {
+  vec3 v = max(x, vec3(0.0));
+  return clamp((v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14), 0.0, 1.0);
+}
+
+vec3 hdrMap(vec3 c, float exposure) {
+  vec3 mapped = mix(reinhardTone(c, exposure), acesTone(c * exposure), 0.42);
+  float energy = mapped.r + mapped.g + mapped.b;
+  if (energy > 1.08) mapped *= 1.08 / energy;
+  return mapped;
+}
 `;
 
 export const EDGE_VERTEX_SHADER = `#version 300 es
@@ -72,6 +115,8 @@ uniform float uPulses;
 uniform float uFogDensity;
 uniform float uAdditiveMode;
 uniform int uLensMode;
+uniform int uVisualTheme;
+uniform float uHdrExposure;
 uniform vec3 uClusterColor[16];
 uniform float uClusterVisible[16];
 
@@ -117,7 +162,7 @@ void main() {
 
   vec3 col0 = uClusterColor[c0];
   vec3 col1 = uClusterColor[c1];
-  vec3 baseCol = mix(col0, col1, aT);
+  vec3 baseCol = coreToThread(mix(col0, col1, aT), aT);
   float lensAlphaScale = 1.0;
 
   if (uLensMode == 1) {
@@ -157,9 +202,14 @@ void main() {
     ? (0.16 * (foc > 1.5 ? 2.8 : (foc < 0.5 ? 0.10 : 1.0)))
     : ((0.06 + w * 0.24) * uOpacity * lensAlphaScale * (foc > 2.5 ? 3.8 : (foc > 1.5 ? 2.8 : (foc < 0.5 ? 0.07 : 1.0))));
 
-  vec3 finalCol = baseCol * focusBoost;
+  vec3 finalCol = hdrMap(baseCol * focusBoost, uHdrExposure);
+  if (uVisualTheme == 3) {
+    finalCol *= 1.08;
+    alphaBase *= 1.12;
+  }
   if (uAdditiveMode > 0.5) {
-    finalCol = min(finalCol, vec3(0.72));
+    float energy = finalCol.r + finalCol.g + finalCol.b;
+    if (energy > 0.92) finalCol *= 0.92 / energy;
     alphaBase *= 0.60;
   }
 
@@ -181,7 +231,10 @@ in float vIsFuture;
 in float vPulseDir;
 
 uniform float uTime;
+uniform float uHdrExposure;
 out vec4 fragColor;
+
+${HDR_GLSL_FN}
 
 void main() {
   if (vAlpha <= 0.004) discard;
@@ -202,6 +255,7 @@ void main() {
     alpha = min(1.0, alpha + spark * 0.65);
   }
 
+  col = hdrMap(col, uHdrExposure);
   fragColor = vec4(col, alpha);
 }
 `;
@@ -224,6 +278,7 @@ uniform float uHubScale;
 uniform float uFogDensity;
 uniform int uSphereStyle;
 uniform int uLensMode;
+uniform int uVisualTheme;
 uniform vec3 uClusterColor[16];
 uniform float uClusterVisible[16];
 
@@ -270,7 +325,8 @@ void main() {
   float rad = aMeta.x * uGlobalSize * (isHub ? uHubScale : 1.0);
   float focusScale = foc > 3.5 ? 1.48 : (foc > 2.5 ? 1.38 : (foc > 1.5 ? 1.15 : 1.0));
   float px = (rad * focusScale * uViewportH * 0.92) / max(0.3, clip.w);
-  gl_PointSize = clamp(px, 1.6, vLod > 1.5 ? 6.5 : 44.0);
+  if (uVisualTheme == 3) px *= 1.22;
+  gl_PointSize = clamp(px, 1.6, vLod > 1.5 ? 7.5 : 48.0);
 
   vec3 col = uClusterColor[cid];
   if (uLensMode == 1) col = recencyColor(aState.y);
@@ -301,8 +357,12 @@ uniform float uIdleBright;
 uniform float uColorInt;
 uniform float uOpacity;
 uniform float uLodDebug;
+uniform int uVisualTheme;
+uniform float uHdrExposure;
 
 out vec4 fragColor;
+
+${HDR_GLSL_FN}
 
 void main() {
   vec2 uv = gl_PointCoord * 2.0 - 1.0;
@@ -366,11 +426,19 @@ void main() {
   }
 
   outCol *= mix(0.45, 1.0, vFog);
+  if (uVisualTheme == 3) {
+    float core = 1.0 - smoothstep(0.34, 0.48, r);
+    float halo = exp(-pow((r - 0.68) / 0.16, 2.0));
+    vec3 darkCore = vec3(0.018, 0.020, 0.028);
+    outCol = mix(baseCol * halo * 1.35, darkCore, core);
+    outAlpha = max(core * 0.96, halo * 0.88) * aa * mix(0.45, 1.0, vFog);
+  }
   if (isPinned) {
     float pinRing = smoothstep(0.70, 0.84, r) * (1.0 - smoothstep(0.88, 0.99, r));
     outCol = mix(outCol, vec3(1.0, 0.84, 0.28) * 1.4, pinRing);
     outAlpha = max(outAlpha, pinRing * 0.95);
   }
+  outCol = hdrMap(outCol, uHdrExposure);
   fragColor = vec4(outCol, clamp(outAlpha, 0.0, 1.0));
 }
 `;
@@ -394,6 +462,7 @@ uniform float uHubScale;
 uniform float uFogDensity;
 uniform float uInjectPulse;
 uniform int uLensMode;
+uniform int uVisualTheme;
 uniform vec3 uClusterColor[16];
 uniform float uClusterVisible[16];
 
@@ -427,6 +496,7 @@ void main() {
   float foc = aState.x;
   float focusScale = foc > 3.5 ? 1.42 : (foc > 2.5 ? 1.32 : (foc > 1.5 ? 1.12 : 1.0));
   float rad = aMeta.x * uGlobalSize * uHubScale * focusScale * (0.95 + pulse * 0.55);
+  if (uVisualTheme == 3) rad *= 1.16;
 
   vec4 viewPos = uView * vec4(worldPos, 1.0);
   viewPos.xy += aCorner * rad;
@@ -465,8 +535,12 @@ uniform float uIdleBright;
 uniform float uColorInt;
 uniform float uOpacity;
 uniform float uLodDebug;
+uniform int uVisualTheme;
+uniform float uHdrExposure;
 
 out vec4 fragColor;
+
+${HDR_GLSL_FN}
 
 void main() {
   float r2 = dot(vUv, vUv);
@@ -506,10 +580,18 @@ void main() {
   }
 
   outCol *= mix(0.45, 1.0, vFog);
+  if (uVisualTheme == 3) {
+    float core = 1.0 - smoothstep(0.38, 0.52, r);
+    float halo = exp(-pow((r - 0.74) / 0.13, 2.0));
+    vec3 darkCore = vec3(0.016, 0.018, 0.026);
+    outCol = mix(baseCol * halo * 1.42, darkCore, core);
+    outAlpha = max(core * 0.98, halo * 0.90) * aa;
+  }
   if (isPinned) {
     float pinRing = smoothstep(0.76, 0.88, r) * (1.0 - smoothstep(0.92, 1.0, r));
     outCol = mix(outCol, vec3(1.0, 0.84, 0.28) * 1.4, pinRing);
   }
+  outCol = hdrMap(outCol, uHdrExposure);
   fragColor = vec4(outCol, outAlpha);
 }
 `;

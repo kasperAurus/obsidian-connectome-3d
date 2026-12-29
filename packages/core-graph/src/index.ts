@@ -46,8 +46,11 @@ export {
   createDeterministicRng,
   runLeidenSingleLevel,
   runHierarchicalLeiden,
+  runRecursiveLeidenSplit,
   type LeidenLevelResult,
   type HierarchicalLeidenResult,
+  type RecursiveLeidenSplitOptions,
+  type RecursiveLeidenSplitResult,
 } from './simulation/leiden';
 export { oklchToSrgb, computeOklchPalette } from './simulation/oklch';
 export { FlatOctreePool } from './simulation/octree';
@@ -75,6 +78,7 @@ export {
 // Renderer WebGL2 + MatCap + Shaders + Etiquetas 2D
 export { buildMatCapAtlasCanvas, renderMatCapPreview } from './renderer/matcap';
 export {
+  EDGE_BEZIER_SEGMENTS,
   EDGE_BEZIER_VERTS,
   EDGE_VERTEX_SHADER,
   EDGE_FRAGMENT_SHADER,
@@ -90,6 +94,30 @@ export {
   SemanticLabelOverlay,
   type SemanticZoomTier,
 } from './renderer/labels2d';
+
+export {
+  reinhardToneMap,
+  acesToneMap,
+  clampAdditiveEnergy,
+  lerpRgb,
+  sampleCoreToThreadGradient,
+  isNonPastelRgb,
+} from './visual/hdr';
+export {
+  getVisualPalette,
+  applyVisualPalette,
+  getBlackHoleThemeConfig,
+  visualThemeIndex,
+  type BlackHoleThemeConfig,
+} from './visual/palettes';
+export {
+  applyGalaxiaEstelarLayout,
+  computeGalaxySemanticFidelity,
+  getDisplayPositions,
+  getDisplayControlPoints,
+  type GalaxyLayoutInput,
+  type GalaxyFidelityInput,
+} from './visual/galaxy';
 
 // Interacción: cámara interna, picking, pathfinder CSR, lentes, ROI, búsqueda y migas de pan
 export {
