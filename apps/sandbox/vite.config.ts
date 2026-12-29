@@ -18,10 +18,16 @@ export default defineConfig({
       },
     ],
   },
+  optimizeDeps: {
+    exclude: ['@core-graph', '@connectome/core-graph'],
+  },
   server: {
     host: true,
     port: 5173,
     strictPort: true,
+    fs: {
+      allow: [path.resolve(__dirname, '../..')],
+    },
   },
   worker: {
     format: 'es',

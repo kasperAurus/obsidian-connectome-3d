@@ -2,17 +2,21 @@ import {
   AuxNodeFlag,
   DEFAULT_THEME_CONFIG,
   EdgeKindFlag,
+  EdgeRelationType,
   NodeFlag,
   allocateSimulationBuffers,
   buildCsrAndMasses,
   createDeterministicRng,
   hexToRgbNormalized,
   sparsifyCompositeEdges,
+  type EdgeRelationTypeValue,
   type FieldCluster,
   type GraphDataset,
   type GraphEdge,
   type GraphNode,
+  type NoteClassType,
   type RawPairSignal,
+  type TagNodeMode,
 } from '@core-graph';
 import type { App, CachedMetadata } from 'obsidian';
 
@@ -20,7 +24,43 @@ const SCHEMA_VERSION = 1;
 
 export interface VaultGraphBuildOptions {
   hideSources?: boolean;
+  tagNodeMode?: TagNodeMode;
+  tagEdgeWeight?: number;
 }
+
+function inferVaultNoteClass(filePath: string, cache: CachedMetadata | null): NoteClassType {
+  const fmClass = typeof cache?.frontmatter?.class === 'string' ? cache.frontmatter.class.toLowerCase() : '';
+  switch (fmClass) {
+    case 'moc':
+    case 'concept':
+    case 'entity':
+    case 'project':
+    case 'synthesis':
+    case 'personal_note':
+    case 'source_chat':
+      return fmClass;
+  }
+  const top = filePath.split('/')[0] ?? '';
+  if (top === '10_MOCs') return 'moc';
+  if (top === '20_Conceptos') return 'concept';
+  if (top === '30_Entidades') return 'entity';
+  if (top === '40_Proyectos') return 'project';
+  if (top === '50_Sintesis') return 'synthesis';
+  if (top === '60_Escritos') return 'personal_note';
+  if (top === '90_Fuentes') return 'source_chat';
+  return 'other';
+}
+
+const FM_PREDICATE_MAP: ReadonlyArray<{ key: string; rel: EdgeRelationTypeValue }> = [
+  { key: 'contradicts', rel: EdgeRelationType.CONTRADICTS },
+  { key: 'continues', rel: EdgeRelationType.CONTINUES },
+  { key: 'sources', rel: EdgeRelationType.SOURCES },
+  { key: 'project', rel: EdgeRelationType.PROJECT },
+  { key: 'concepts', rel: EdgeRelationType.CONCEPTS },
+  { key: 'entities', rel: EdgeRelationType.ENTITIES },
+  { key: 'parent', rel: EdgeRelationType.PARENT },
+  { key: 'related', rel: EdgeRelationType.RELATED },
+];
 
 /**
  * Construye el `GraphDataset` completo desde `Vault` y `MetadataCache` de Obsidian:
@@ -36,6 +76,8 @@ export function buildVaultGraphDataset(
   options: VaultGraphBuildOptions = {},
 ): GraphDataset {
   const hideSources = Boolean(options.hideSources);
+  const tagNodeMode: TagNodeMode = options.tagNodeMode ?? 'classic';
+  const tagEdgeWeight = Math.max(0.05, Math.min(1, options.tagEdgeWeight ?? 0.90));
   const allFiles = app.vault.getMarkdownFiles();
   const files = allFiles.filter((f) => {
     const p = f.path;
@@ -43,7 +85,7 @@ export function buildVaultGraphDataset(
     if (hideSources && p.startsWith('90_Fuentes/')) return false;
     return true;
   });
-  const datasetId = `vault:${app.vault.getName()}${hideSources ? ':distilled' : ''}`;
+  const datasetId = `vault:${app.vault.getName()}${hideSources ? ':distilled' : ''}:tags-${tagNodeMode}`;
 
   if (files.length === 0) {
     return buildEmptyVaultPlaceholder(datasetId);
@@ -84,12 +126,14 @@ export function buildVaultGraphDataset(
     rawRecencyValues.push(extractYamlTimestampMs(cache, file.stat.mtime));
 
     const fmDomain = typeof cache?.frontmatter?.domain === 'string' ? cache.frontmatter.domain : topFolder;
+    const noteClass = inferVaultNoteClass(file.path, cache);
 
     nodes.push({
       index: idx,
       id: file.path,
       label: file.basename,
       clusterId: 0,
+      noteClass,
       hostRef: file.path,
       domain: fmDomain,
       tags,
@@ -142,6 +186,7 @@ export function buildVaultGraphDataset(
       id: `future:${futureName}`,
       label: `[[${futureName}]]`,
       clusterId: 15,
+      noteClass: 'future_concept',
       hostRef: futureName,
       domain: 'Futuros [[?]]',
       degree: 0,
@@ -151,7 +196,77 @@ export function buildVaultGraphDataset(
     });
   }
 
+  // Materializar nodos `#tag` (estilo Obsidian clásico o selectivo) si está activo
+  const tagNodeIndices = new Map<string, { idx: number; members: number[] }>();
+  if (tagNodeMode !== 'off') {
+    const membersByTag = new Map<string, number[]>();
+    for (let i = 0; i < realCount; i++) {
+      const tags = fileTags[i]!;
+      for (let t = 0; t < tags.length; t++) {
+        const tag = tags[t]!;
+        let list = membersByTag.get(tag);
+        if (!list) {
+          list = [];
+          membersByTag.set(tag, list);
+        }
+        list.push(i);
+      }
+    }
+    const maxSelective = Math.max(12, Math.floor(realCount * 0.12));
+    membersByTag.forEach((members, tag) => {
+      if (tagNodeMode === 'selective') {
+        const isUmbrella = /^(dom|fmt|rev)\//.test(tag);
+        if (members.length < 2 || members.length > maxSelective || isUmbrella) return;
+      }
+      const idx = nodes.length;
+      tagNodeIndices.set(tag, { idx, members });
+      nodes.push({
+        index: idx,
+        id: `tag:${tag}`,
+        label: `#${tag}`,
+        clusterId: 0,
+        noteClass: 'tag',
+        domain: 'Tag',
+        tags: [tag],
+        degree: members.length,
+        isHub: members.length >= 12,
+        recency: 0.72,
+        infoDensity: Math.min(1, 0.25 + Math.log1p(members.length) / 8),
+      });
+    });
+  }
+
   const totalNodes = nodes.length;
+
+  // Mapear relaciones tipadas declaradas en frontmatter YAML (`continues`, `contradicts`, `concepts`, etc.)
+  const pairRelationMap = new Map<number, EdgeRelationTypeValue>();
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    if (!file) continue;
+    const srcIdx = pathToIndex.get(file.path);
+    if (srcIdx === undefined) continue;
+    const fm = app.metadataCache.getFileCache(file)?.frontmatter;
+    if (!fm) continue;
+    for (let p = 0; p < FM_PREDICATE_MAP.length; p++) {
+      const { key, rel } = FM_PREDICATE_MAP[p]!;
+      const rawVal = fm[key];
+      const list = Array.isArray(rawVal) ? rawVal : typeof rawVal === 'string' ? [rawVal] : [];
+      for (let k = 0; k < list.length; k++) {
+        const m = String(list[k] ?? '').match(/^\[\[([^\]|#]+)/);
+        if (!m) continue;
+        const targetFile = app.metadataCache.getFirstLinkpathDest(m[1]!.trim(), file.path);
+        if (!targetFile) continue;
+        const dstIdx = pathToIndex.get(targetFile.path);
+        if (dstIdx === undefined || dstIdx === srcIdx) continue;
+        const u = srcIdx < dstIdx ? srcIdx : dstIdx;
+        const v = srcIdx < dstIdx ? dstIdx : srcIdx;
+        const pKey = u * totalNodes + v;
+        if (!pairRelationMap.has(pKey)) {
+          pairRelationMap.set(pKey, rel);
+        }
+      }
+    }
+  }
 
   // Recolectar embeds explícitos por archivo fuente
   const embedPairSet = new Set<number>();
@@ -311,11 +426,35 @@ export function buildVaultGraphDataset(
   }
 
   const sparsified = sparsifyCompositeEdges(totalNodes, Array.from(pairMap.values()));
-  const buffers = allocateSimulationBuffers(totalNodes, sparsified.length, 16);
+
+  // Añadir aristas explícitas nota -> esfera #tag con peso adaptativo IDF (sub/* precisos = meso-núcleos; fmt/rev paraguas = suaves)
+  const tagEdges: Array<{ source: number; target: number; weight: number; kindFlags: number }> = [];
+  const logDenom = Math.log(Math.max(3, realCount + 1));
+  tagNodeIndices.forEach(({ idx: tagIdx, members }, tag) => {
+    const idfRatio = Math.max(0.14, Math.min(1.0, Math.log((realCount + 1) / (members.length + 1)) / logDenom));
+    const isSubTag = tag.startsWith('sub/');
+    const isDomTag = tag.startsWith('dom/');
+    const isUmbrella = /^(fmt|rev)\//.test(tag) || members.length > realCount * 0.14;
+    const umbrellaScale = isSubTag ? 1.08 : isDomTag ? 0.36 : isUmbrella ? 0.10 : 0.78;
+    const wTag = Math.max(0.06, Math.min(0.92, tagEdgeWeight * idfRatio * umbrellaScale));
+    for (let m = 0; m < members.length; m++) {
+      tagEdges.push({
+        source: members[m]!,
+        target: tagIdx,
+        weight: wTag,
+        kindFlags: EdgeKindFlag.SHARED_TAG | EdgeKindFlag.EXPLICIT_LINK,
+      });
+    }
+  });
+
+  const combinedEdges = [...sparsified, ...tagEdges].sort((a, b) => b.weight - a.weight);
+  const buffers = allocateSimulationBuffers(totalNodes, combinedEdges.length, 16);
 
   // Nube inicial caótica determinista (sin hemisferios artificiales)
   for (let i = 0; i < totalNodes; i++) {
-    const isFut = i >= realCount;
+    const node = nodes[i]!;
+    const isFut = Boolean(node.isFuture);
+    const isTag = node.noteClass === 'tag';
     const u = rng() * 2 - 1;
     const th = rng() * Math.PI * 2;
     const rp = Math.sqrt(Math.max(0, 1 - u * u));
@@ -329,29 +468,44 @@ export function buildVaultGraphDataset(
       buffers.nodeClusterIds[i] = 15;
       buffers.nodeRecency[i] = 0.92;
       buffers.nodeInfoDensity[i] = 0.08;
+    } else if (isTag) {
+      if (node.isHub) buffers.nodeFlags[i] = NodeFlag.HUB;
+      buffers.nodeRecency[i] = node.recency ?? 0.72;
+      buffers.nodeInfoDensity[i] = node.infoDensity ?? 0.45;
     } else {
       const rec = (rawRecencyValues[i]! - minMtime) / mtimeSpan;
       const dens = Math.min(1, rawSizeValues[i]! / maxSize);
       buffers.nodeRecency[i] = rec;
       buffers.nodeInfoDensity[i] = dens;
-      nodes[i]!.recency = rec;
-      nodes[i]!.infoDensity = dens;
+      node.recency = rec;
+      node.infoDensity = dens;
     }
   }
 
-  const edges: GraphEdge[] = new Array(sparsified.length);
-  for (let e = 0; e < sparsified.length; e++) {
-    const item = sparsified[e]!;
+  const edges: GraphEdge[] = new Array(combinedEdges.length);
+  for (let e = 0; e < combinedEdges.length; e++) {
+    const item = combinedEdges[e]!;
+    const sNode = nodes[item.source];
+    const tNode = nodes[item.target];
+    const u = item.source < item.target ? item.source : item.target;
+    const v = item.source < item.target ? item.target : item.source;
+    const relType: EdgeRelationTypeValue =
+      sNode?.noteClass === 'tag' || tNode?.noteClass === 'tag'
+        ? EdgeRelationType.TAG
+        : pairRelationMap.get(u * totalNodes + v) ?? EdgeRelationType.GENERAL;
+
     buffers.edgeSources[e] = item.source;
     buffers.edgeTargets[e] = item.target;
     buffers.edgeWeights[e] = item.weight;
     buffers.edgeKindFlags[e] = item.kindFlags;
+    buffers.edgeRelationType[e] = relType;
     edges[e] = {
       index: e,
       sourceIndex: item.source,
       targetIndex: item.target,
       weight: item.weight,
       kindFlags: item.kindFlags,
+      relationType: relType,
     };
   }
 
@@ -367,23 +521,52 @@ export function buildVaultGraphDataset(
   buffers.nodeMasses.set(csrData.masses);
   buffers.nodeRadii.set(csrData.radii);
 
-  // Marcar Top-2% por grado como hubs y notas con grado <= 1 como periferia
-  const sortedReal = Array.from({ length: realCount }, (_, i) => i).sort(
-    (a, b) => csrData.degrees[b]! - csrData.degrees[a]!,
-  );
-  const hubQuota = Math.max(1, Math.floor(realCount * 0.025));
+  // Promoción ontológica multi-escala de centros reales (MOCs, Proyectos, Conceptos, Entidades, Síntesis, #sub/* específicos) + respaldo Top-2.5%
+  const umbrellaLimit = Math.max(24, Math.floor(realCount * 0.14));
   let maxDeg = 1;
   for (let i = 0; i < totalNodes; i++) {
     const d = csrData.degrees[i]!;
-    nodes[i]!.degree = d;
+    const node = nodes[i]!;
+    node.degree = d;
     if (d > maxDeg) maxDeg = d;
     if (i < realCount && d <= 1) {
       buffers.nodeAuxFlags[i] = buffers.nodeAuxFlags[i]! | AuxNodeFlag.PERIPHERAL;
     }
+    if ((buffers.nodeFlags[i]! & NodeFlag.FUTURE) !== 0) continue;
+
+    const cls = node.noteClass;
+    if (
+      (cls === 'moc' && d >= 4) ||
+      (cls === 'project' && d >= 5) ||
+      (cls === 'concept' && d >= 7) ||
+      (cls === 'entity' && d >= 7) ||
+      (cls === 'synthesis' && d >= 6)
+    ) {
+      buffers.nodeFlags[i] = buffers.nodeFlags[i]! | NodeFlag.HUB;
+      node.isHub = true;
+    } else if (cls === 'tag') {
+      const lbl = node.label.toLowerCase();
+      const isSpecificSub = lbl.startsWith('#sub/') || (!lbl.startsWith('#fmt/') && !lbl.startsWith('#rev/') && !lbl.startsWith('#dom/'));
+      const promoteTag =
+        (isSpecificSub && d >= 12 && d <= umbrellaLimit) ||
+        (lbl.startsWith('#dom/') && d >= 18 && d <= Math.floor(realCount * 0.22));
+      if (promoteTag) {
+        buffers.nodeFlags[i] = buffers.nodeFlags[i]! | NodeFlag.HUB;
+        node.isHub = true;
+      } else {
+        buffers.nodeFlags[i] = buffers.nodeFlags[i]! & ~NodeFlag.HUB;
+        node.isHub = false;
+      }
+    }
   }
+
+  const sortedReal = Array.from({ length: realCount }, (_, i) => i).sort(
+    (a, b) => csrData.degrees[b]! - csrData.degrees[a]!,
+  );
+  const hubQuota = Math.max(1, Math.floor(realCount * 0.025));
   for (let k = 0; k < hubQuota && k < sortedReal.length; k++) {
     const idx = sortedReal[k]!;
-    if (csrData.degrees[idx]! >= 3) {
+    if (csrData.degrees[idx]! >= 4) {
       buffers.nodeFlags[idx] = buffers.nodeFlags[idx]! | NodeFlag.HUB;
       nodes[idx]!.isHub = true;
     }

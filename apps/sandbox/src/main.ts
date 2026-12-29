@@ -1,16 +1,24 @@
 import './styles.css';
 import {
   BarnesHutWorkerDriver,
+  COSMIC_PALETTE_HEX,
   ConnectomeEngine,
+  EdgeRelationType,
+  METALLIC_PALETTE_HEX,
   NodeFlag,
+  STELLAR_PALETTE_HEX,
   getNodeConnections,
   renderMatCapPreview,
   searchNodes,
   type AuditReport,
+  type ColorPaletteMode,
+  type EdgeRelationTypeValue,
   type FocusMode,
   type GraphDataset,
   type GraphNode,
+  type LayoutMode,
   type LensMode,
+  type NoteClassType,
   type RoiBridgeDiagnostic,
   type SimulationState,
   type SphereStyle,
@@ -19,6 +27,8 @@ import {
   generateOrganicCorpus,
   injectIncrementalNotes,
   parseJsonGraphDataset,
+  type TagMaterializationStats,
+  type TagNodeMode,
 } from './corpus';
 
 const SPHERE_STYLES: ReadonlyArray<{
@@ -32,6 +42,8 @@ const SPHERE_STYLES: ReadonlyArray<{
   { id: 2, short: 'Blanco', name: 'Punto blanco', iconBg: '#ffffff' },
   { id: 3, short: 'Anillo', name: 'Anillo de cristal', iconBg: 'transparent' },
   { id: 4, short: 'Mate', name: 'Esfera mate', iconBg: '#38bdf8' },
+  { id: 5, short: 'Agujero', name: 'Agujero Negro', iconBg: 'radial-gradient(circle, #000000 52%, #D91E36 78%, transparent 100%)' },
+  { id: 6, short: 'Estelar', name: 'Estelar Galáctico', iconBg: 'radial-gradient(circle, #fffbeb 0%, #f5b041 42%, #2563eb 78%, transparent 100%)' },
 ];
 
 const LENS_ORDER: readonly LensMode[] = ['topics', 'recency', 'bridges', 'density'];
@@ -41,6 +53,30 @@ const LENS_LABELS: Record<LensMode, string> = {
   bridges: 'Puentes',
   density: 'Densidad',
 };
+
+const CLASS_META: ReadonlyArray<{ id: NoteClassType; label: string; color: string }> = [
+  { id: 'source_chat', label: 'Chats', color: '#60a5fa' },
+  { id: 'personal_note', label: 'Escritos', color: '#e879f9' },
+  { id: 'concept', label: 'Conceptos', color: '#34d399' },
+  { id: 'moc', label: 'MOCs', color: '#facc15' },
+  { id: 'synthesis', label: 'Síntesis', color: '#fb923c' },
+  { id: 'entity', label: 'Entidades', color: '#38bdf8' },
+  { id: 'project', label: 'Proyectos', color: '#a78bfa' },
+  { id: 'tag', label: '#Tags', color: '#2dd4bf' },
+  { id: 'future_concept', label: 'Futuros [[?]]', color: '#94a3b8' },
+];
+
+const RELATION_META: ReadonlyArray<{ id: EdgeRelationTypeValue; label: string; color: string }> = [
+  { id: EdgeRelationType.CONTINUES, label: 'continues', color: '#22d3ee' },
+  { id: EdgeRelationType.CONCEPTS, label: 'concepts', color: '#34d399' },
+  { id: EdgeRelationType.SOURCES, label: 'sources', color: '#fbbf24' },
+  { id: EdgeRelationType.RELATED, label: 'related', color: '#a78bfa' },
+  { id: EdgeRelationType.PARENT, label: 'parent', color: '#60a5fa' },
+  { id: EdgeRelationType.TAG, label: '#tag', color: '#2dd4bf' },
+  { id: EdgeRelationType.ENTITIES, label: 'entities', color: '#f472b6' },
+  { id: EdgeRelationType.PROJECT, label: 'project', color: '#fb923c' },
+  { id: EdgeRelationType.CONTRADICTS, label: 'contradicts', color: '#fb7185' },
+];
 
 function byId<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -55,6 +91,13 @@ class SandboxApp {
 
   private seed = 202650;
   private currentScale = 5000;
+  private tagNodeMode: TagNodeMode = 'classic';
+  private tagEdgeWeight = 0.65;
+  private hideSources = false;
+  private hiddenClasses = new Set<NoteClassType>();
+  private relationFilter: EdgeRelationTypeValue | 'all' = 'all';
+  private layoutMode: LayoutMode = 'organic';
+  private lastJsonSource: { text: string; fileName: string } | null = null;
   private selectedIndex: number | null = null;
   private pathStartIdx: number | null = null;
   private waitingPathB = false;
@@ -126,22 +169,148 @@ class SandboxApp {
 
     this.bindUI();
     this.bindDragAndDrop();
+    this.setSphereStyle(1, false);
     this.loadSyntheticCorpus(this.currentScale);
     this.engine.startLoop();
   }
 
   private loadSyntheticCorpus(scale: number): void {
+    this.lastJsonSource = null;
     this.currentScale = scale;
     this.clearPathState();
     this.selectedIndex = null;
     this.hideNodeCard();
-    const ds = generateOrganicCorpus(scale, this.seed);
+    const { dataset: ds, tagStats } = generateOrganicCorpus(scale, this.seed, {
+      mode: this.tagNodeMode,
+      edgeWeight: this.tagEdgeWeight,
+    });
     this.dataset = ds;
     this.setPhysStatus('running');
     this.engine.setDataset(ds);
     this.renderClusterChips();
+    this.renderClassChips();
+    this.renderRelationChips();
     this.renderBreadcrumbs();
     this.updateLegendBar();
+    this.renderTagExperimentStats(tagStats);
+  }
+
+  private reloadActiveSource(): void {
+    if (this.lastJsonSource) {
+      const { dataset: ds, tagStats } = parseJsonGraphDataset(
+        this.lastJsonSource.text,
+        this.lastJsonSource.fileName,
+        {
+          mode: this.tagNodeMode,
+          edgeWeight: this.tagEdgeWeight,
+          hideSources: this.hideSources,
+        },
+      );
+      this.clearPathState();
+      this.selectedIndex = null;
+      this.hideNodeCard();
+      this.dataset = ds;
+      this.setPhysStatus('running');
+      this.engine.setDataset(ds);
+      this.renderClusterChips();
+      this.renderClassChips();
+      this.renderRelationChips();
+      this.renderBreadcrumbs();
+      this.updateLegendBar();
+      this.renderTagExperimentStats(tagStats);
+    } else {
+      this.loadSyntheticCorpus(this.currentScale);
+    }
+  }
+
+  private applyClassAndRelationFilters(): void {
+    this.engine.updateFilters({
+      hiddenClasses: Array.from(this.hiddenClasses),
+      relationFilter: this.relationFilter,
+    });
+    this.renderClassChips();
+    this.renderRelationChips();
+    this.updateLegendBar();
+  }
+
+  private renderClassChips(): void {
+    const box = byId<HTMLElement>('class-chips');
+    box.innerHTML = '';
+    if (!this.dataset) return;
+    const counts = new Map<NoteClassType, number>();
+    for (const n of this.dataset.nodes) {
+      const cls: NoteClassType = n.noteClass ?? 'other';
+      counts.set(cls, (counts.get(cls) ?? 0) + 1);
+    }
+    for (const item of CLASS_META) {
+      const cnt = counts.get(item.id) ?? 0;
+      if (cnt === 0) continue;
+      const isOff = this.hiddenClasses.has(item.id);
+      const btn = document.createElement('button');
+      btn.className = 'chip' + (isOff ? ' off' : '');
+      btn.innerHTML = `<span class="dot" style="background:${item.color}"></span><span>${item.label}</span><span class="cnt">${cnt}</span>`;
+      btn.addEventListener('click', () => {
+        if (this.hiddenClasses.has(item.id)) this.hiddenClasses.delete(item.id);
+        else this.hiddenClasses.add(item.id);
+        document.querySelectorAll<HTMLButtonElement>('[data-class-preset]').forEach((b) => b.classList.remove('active'));
+        this.applyClassAndRelationFilters();
+      });
+      box.appendChild(btn);
+    }
+  }
+
+  private renderRelationChips(): void {
+    const box = byId<HTMLElement>('relation-chips');
+    box.innerHTML = '';
+    if (!this.dataset) return;
+    const relArr = this.dataset.buffers.edgeRelationType;
+    const counts = new Map<number, number>();
+    for (let e = 0; e < relArr.length; e++) {
+      const r = relArr[e]!;
+      counts.set(r, (counts.get(r) ?? 0) + 1);
+    }
+    for (const item of RELATION_META) {
+      const cnt = counts.get(item.id) ?? 0;
+      if (cnt === 0) continue;
+      const isSel = this.relationFilter === item.id;
+      const btn = document.createElement('button');
+      btn.className = 'chip' + (isSel ? ' roi-on' : this.relationFilter !== 'all' ? ' off' : '');
+      btn.innerHTML = `<span class="dot" style="background:${item.color}"></span><span>${item.label}</span><span class="cnt">${cnt}</span>`;
+      btn.addEventListener('click', () => {
+        this.relationFilter = this.relationFilter === item.id ? 'all' : item.id;
+        this.applyClassAndRelationFilters();
+      });
+      box.appendChild(btn);
+    }
+  }
+
+  private setTagNodeMode(mode: TagNodeMode, announce = false): void {
+    this.tagNodeMode = mode;
+    const labels: Record<TagNodeMode, string> = {
+      off: '#Tags: OFF',
+      classic: '#Tags: Clásico',
+      selective: '#Tags: Selectivo',
+    };
+    byId<HTMLElement>('quick-tags-label').textContent = labels[mode];
+    byId<HTMLButtonElement>('btn-quick-tags').classList.toggle('active', mode !== 'off');
+    document.querySelectorAll<HTMLButtonElement>('[data-tag-mode]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tagMode === mode);
+    });
+    this.reloadActiveSource();
+    if (announce) this.showToast(`Experimento ${labels[mode]}`);
+  }
+
+  private renderTagExperimentStats(st: TagMaterializationStats): void {
+    const box = byId<HTMLElement>('tag-exp-diag');
+    if (st.mode === 'off') {
+      box.className = 'diag-box visible';
+      box.textContent = 'Tags como nodos: OFF (solo afinidad implícita; sin super-hubs artificiales).';
+      return;
+    }
+    const modeLabel = st.mode === 'classic' ? 'Clásico (todos)' : 'Selectivo (sin dom/fmt)';
+    const risk = st.maxTagDegree >= 400 ? ' · ⚠ Riesgo de colapso gravitatorio' : '';
+    box.className = 'diag-box visible' + (st.maxTagDegree < 400 ? ' ok' : '');
+    box.textContent = `${modeLabel}: +${st.tagNodesAdded} esferas #tag · +${st.tagEdgesAdded.toLocaleString()} aristas · grado máx #tag: ${st.maxTagDegree}${st.skippedUmbrellaTags > 0 ? ` (${st.skippedUmbrellaTags} paraguas omitidos)` : ''}${risk}`;
   }
 
   private handleNodeSelected(node: GraphNode | null): void {
@@ -185,13 +354,15 @@ class SandboxApp {
 
     const fl = ds.buffers.nodeFlags[idx] ?? 0;
     byId<HTMLElement>('nc-type').textContent =
-      (fl & NodeFlag.HUB) !== 0
-        ? 'Hub / MOC'
-        : (fl & NodeFlag.FUTURE) !== 0
-          ? 'Concepto [[?]]'
-          : (fl & NodeFlag.BRIDGE) !== 0
-            ? 'Bisagra / Puente'
-            : 'Nota';
+      node.domain === 'Tag'
+        ? 'Tag (#tag)'
+        : (fl & NodeFlag.HUB) !== 0
+          ? 'Hub / MOC'
+          : (fl & NodeFlag.FUTURE) !== 0
+            ? 'Concepto [[?]]'
+            : (fl & NodeFlag.BRIDGE) !== 0
+              ? 'Bisagra / Puente'
+              : 'Nota';
 
     byId<HTMLElement>('nc-mass').textContent = (ds.buffers.nodeMasses[idx] ?? 1).toFixed(2);
     byId<HTMLElement>('nc-deg').textContent = String(node.degree);
@@ -302,14 +473,25 @@ class SandboxApp {
     box.innerHTML = '';
     const isRoi = Boolean(this.engine.getFilterState().roiMode);
 
+    const palMode = this.engine.getThemeConfig().colorPalette ?? 'cosmic';
+    const palHex =
+      palMode === 'cosmic'
+        ? COSMIC_PALETTE_HEX
+        : palMode === 'metallic'
+          ? METALLIC_PALETTE_HEX
+          : palMode === 'stellar'
+            ? STELLAR_PALETTE_HEX
+            : null;
+
     for (let k = 0; k < this.dataset.clusters.length; k++) {
       const c = this.dataset.clusters[k]!;
+      const displayHex = palHex ? palHex[k % palHex.length]! : c.colorHex;
       const btn = document.createElement('button');
       btn.className =
         'chip' +
         (c.enabled === false ? ' off' : '') +
         (isRoi && c.roiSelected ? ' roi-on' : '');
-      btn.innerHTML = `<span class="dot" style="background:${c.colorHex}"></span><span>${c.label}</span><span class="cnt">${c.memberCount}</span>`;
+      btn.innerHTML = `<span class="dot" style="background:${displayHex}"></span><span>${c.label}</span><span class="cnt">${c.memberCount}</span>`;
       btn.addEventListener('click', () => {
         if (this.engine.getFilterState().roiMode) {
           c.roiSelected = !c.roiSelected;
@@ -386,10 +568,34 @@ class SandboxApp {
       bar.innerHTML = `<b class="dir-in">← Entrantes</b> · <b class="dir-out">→ Salientes</b> · <b class="dir-bi">⇄ Mutuos</b>`;
       return;
     }
+    if (filters.relationFilter !== undefined && filters.relationFilter !== 'all') {
+      const meta = RELATION_META.find((r) => r.id === filters.relationFilter);
+      if (meta) {
+        bar.innerHTML = `<span>Relación 3D:</span><span class="grad-chip" style="background:${meta.color}"></span><b>${meta.label}</b>`;
+        return;
+      }
+    }
 
     const lens = filters.lensMode ?? 'topics';
     if (lens === 'topics') {
-      bar.innerHTML = `<span>Lente: Temas</span><span class="grad-chip" style="background:linear-gradient(90deg,#38bdf8,#a855f7,#f43f5e,#34d399,#facc15)"></span><span>OKLCH</span>`;
+      const pm = this.engine.getThemeConfig().colorPalette ?? 'cosmic';
+      const grad =
+        pm === 'cosmic'
+          ? 'linear-gradient(90deg,#D91E36,#E07800,#009E73,#1D56E8,#7A28E6)'
+          : pm === 'metallic'
+            ? 'linear-gradient(90deg,#D49B2A,#C4452B,#1B8E78,#2B62B8,#8C9EB5)'
+            : pm === 'stellar'
+              ? 'linear-gradient(90deg,#1E3A8A,#2563EB,#38BDF8,#F5B041,#FEF3C7)'
+              : 'linear-gradient(90deg,#38bdf8,#a855f7,#f43f5e,#34d399,#facc15)';
+      const lbl =
+        pm === 'cosmic'
+          ? 'Cósmica'
+          : pm === 'metallic'
+            ? 'Metálica'
+            : pm === 'stellar'
+              ? (this.layoutMode === 'galactic' ? 'Galaxia Estelar' : 'Estelar HR')
+              : 'OKLCH';
+      bar.innerHTML = `<span>Lente: Temas</span><span class="grad-chip" style="background:${grad}"></span><span>${lbl}</span>`;
     } else if (lens === 'recency') {
       bar.innerHTML = `<span>Antigua</span><span class="grad-chip" style="background:linear-gradient(90deg,#3d38b8,#2eb8db,#ffa329,#fff5d6)"></span><span>Reciente</span>`;
     } else if (lens === 'bridges') {
@@ -415,11 +621,36 @@ class SandboxApp {
     byId<HTMLElement>('quick-sphere-label').textContent = info.short;
     const dot = byId<HTMLElement>('quick-sphere-dot');
     dot.style.background = info.iconBg;
-    dot.style.border = info.id === 3 ? '1.5px solid #38bdf8' : 'none';
+    dot.style.border = info.id === 3 ? '1.5px solid #38bdf8' : info.id === 5 ? '1.5px solid #D91E36' : info.id === 6 ? '1.5px solid #F5B041' : 'none';
+    byId<HTMLButtonElement>('btn-theme-blackhole').classList.toggle('primary', id === 5);
+    byId<HTMLButtonElement>('btn-theme-galactic').classList.toggle(
+      'primary',
+      id === 6 && this.layoutMode === 'galactic',
+    );
     document.querySelectorAll<HTMLButtonElement>('[data-sphere]').forEach((b) => {
       b.classList.toggle('active', Number(b.dataset.sphere) === id);
     });
     if (announce) this.showToast(`Esfera: ${info.name}`);
+  }
+
+  private setLayoutMode(mode: LayoutMode, announce = true): void {
+    this.layoutMode = mode;
+    document.querySelectorAll<HTMLButtonElement>('[data-layout]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.layout === mode);
+    });
+    byId<HTMLButtonElement>('btn-theme-galactic').classList.toggle(
+      'primary',
+      this.engine.getThemeConfig().sphereStyle === 6 && mode === 'galactic',
+    );
+    this.driver.updateConfig({ layoutMode: mode });
+    this.updateLegendBar();
+    if (announce) {
+      this.showToast(
+        mode === 'galactic'
+          ? '✦ Organización: Galaxia Espiral 3D (morfando brazos logarítmicos…)'
+          : 'Organización: Conectoma Orgánico 3D',
+      );
+    }
   }
 
   private triggerIncrementalInjection(): void {
@@ -482,13 +713,21 @@ class SandboxApp {
     const loadFile = async (file: File): Promise<void> => {
       try {
         const text = await file.text();
-        const ds = parseJsonGraphDataset(text, file.name);
+        this.lastJsonSource = { text, fileName: file.name };
+        const { dataset: ds, tagStats } = parseJsonGraphDataset(text, file.name, {
+          mode: this.tagNodeMode,
+          edgeWeight: this.tagEdgeWeight,
+          hideSources: this.hideSources,
+        });
         this.clearPathState();
         this.selectedIndex = null;
         this.hideNodeCard();
         this.dataset = ds;
         this.engine.setDataset(ds);
         this.renderClusterChips();
+        this.renderClassChips();
+        this.renderRelationChips();
+        this.renderTagExperimentStats(tagStats);
         this.showToast(`JSON cargado: ${ds.nodes.length} nodos · ${ds.edges.length} aristas`);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'JSON inválido';
@@ -546,6 +785,59 @@ class SandboxApp {
     byId<HTMLElement>('sheet-handle').addEventListener('click', () => togglePanel(false));
     byId<HTMLButtonElement>('btn-reset').addEventListener('click', () => this.engine.resetCamera(260));
     byId<HTMLButtonElement>('btn-search').addEventListener('click', () => this.toggleSearch(true));
+
+    byId<HTMLButtonElement>('btn-classes-all').addEventListener('click', () => {
+      this.hiddenClasses.clear();
+      document.querySelectorAll<HTMLButtonElement>('[data-class-preset]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.classPreset === 'all');
+      });
+      this.applyClassAndRelationFilters();
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-class-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const preset = btn.dataset.classPreset;
+        this.hiddenClasses.clear();
+        if (preset === 'distilled') {
+          this.hiddenClasses.add('source_chat');
+        } else if (preset === 'writings') {
+          this.hiddenClasses.add('source_chat');
+          this.hiddenClasses.add('synthesis');
+          this.hiddenClasses.add('project');
+        }
+        document.querySelectorAll<HTMLButtonElement>('[data-class-preset]').forEach((b) => {
+          b.classList.toggle('active', b === btn);
+        });
+        this.applyClassAndRelationFilters();
+      });
+    });
+    byId<HTMLButtonElement>('btn-rel-all').addEventListener('click', () => {
+      this.relationFilter = 'all';
+      this.applyClassAndRelationFilters();
+    });
+
+    byId<HTMLButtonElement>('btn-quick-tags').addEventListener('click', () => {
+      const order: readonly TagNodeMode[] = ['off', 'classic', 'selective'];
+      const next = order[(order.indexOf(this.tagNodeMode) + 1) % order.length]!;
+      this.setTagNodeMode(next, true);
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-tag-mode]').forEach((b) => {
+      b.addEventListener('click', () => this.setTagNodeMode(b.dataset.tagMode as TagNodeMode, true));
+    });
+    const tagWeightInput = byId<HTMLInputElement>('ctrl-tag-weight');
+    const tagWeightVal = byId<HTMLElement>('val-tag-weight');
+    tagWeightInput.addEventListener('input', () => {
+      this.tagEdgeWeight = parseFloat(tagWeightInput.value);
+      tagWeightVal.textContent = this.tagEdgeWeight.toFixed(2);
+    });
+    tagWeightInput.addEventListener('change', () => {
+      if (this.tagNodeMode !== 'off') this.reloadActiveSource();
+    });
+    byId<HTMLButtonElement>('tgl-hide-sources').addEventListener('click', (e) => {
+      this.hideSources = !this.hideSources;
+      (e.currentTarget as HTMLButtonElement).classList.toggle('active', this.hideSources);
+      if (this.lastJsonSource) this.reloadActiveSource();
+      else this.showToast('Importa indice.json para filtrar 90_Fuentes');
+    });
 
     byId<HTMLButtonElement>('btn-quick-lens').addEventListener('click', () => {
       const cur = this.engine.getFilterState().lensMode ?? 'topics';
@@ -628,6 +920,12 @@ class SandboxApp {
     });
 
     // Motor v5
+    document.querySelectorAll<HTMLButtonElement>('[data-layout]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.setLayoutMode(btn.dataset.layout as LayoutMode, true);
+      });
+    });
+
     document.querySelectorAll<HTMLButtonElement>('[data-scale]').forEach((btn) => {
       btn.addEventListener('click', () => {
         document.querySelectorAll<HTMLButtonElement>('[data-scale]').forEach((b) => b.classList.remove('active'));
@@ -676,9 +974,148 @@ class SandboxApp {
 
     bindSimSlider('ctrl-node-scale', 'val-node-scale', (nodeSizeScale) => this.engine.updateTheme({ nodeSizeScale }), (v) => `${v.toFixed(2)}×`);
     bindSimSlider('ctrl-hub-scale', 'val-hub-scale', (hubScale) => this.engine.updateTheme({ hubScale }), (v) => `${v.toFixed(2)}×`);
+    byId<HTMLButtonElement>('btn-theme-blackhole').addEventListener('click', () => {
+      const nextBh = this.engine.getThemeConfig().sphereStyle !== 5;
+      if (nextBh) {
+        this.setSphereStyle(5, false);
+        const curPal = this.engine.getThemeConfig().colorPalette ?? 'cosmic';
+        const targetPal: ColorPaletteMode = curPal === 'oklch' ? 'cosmic' : curPal;
+        this.engine.updateTheme({
+          colorPalette: targetPal,
+          coreGradient: 0.88,
+          restBrightness: 0.78,
+          hdrCoreSoften: 1.15,
+          colorSaturation: 1.45,
+          nodeSizeScale: 1.25,
+          hubScale: 1.30,
+        });
+        byId<HTMLInputElement>('ctrl-core-grad').value = '0.88';
+        byId<HTMLElement>('val-core-grad').textContent = '0.88';
+        byId<HTMLInputElement>('ctrl-brightness').value = '0.78';
+        byId<HTMLElement>('val-brightness').textContent = '0.78';
+        byId<HTMLInputElement>('ctrl-hdr-soften').value = '1.15';
+        byId<HTMLElement>('val-hdr-soften').textContent = '1.15';
+        byId<HTMLInputElement>('ctrl-saturation').value = '1.45';
+        byId<HTMLElement>('val-saturation').textContent = '1.45×';
+        byId<HTMLInputElement>('ctrl-node-scale').value = '1.25';
+        byId<HTMLElement>('val-node-scale').textContent = '1.25×';
+        byId<HTMLInputElement>('ctrl-hub-scale').value = '1.30';
+        byId<HTMLElement>('val-hub-scale').textContent = '1.30×';
+        document.querySelectorAll<HTMLButtonElement>('[data-palette]').forEach((x) => {
+          x.classList.toggle('active', x.dataset.palette === targetPal);
+        });
+        this.renderClusterChips();
+        this.updateLegendBar();
+        this.showToast('⚫ Tema Agujeros Negros activado (contraste hilos ↔ núcleos oscuros)');
+      } else {
+        this.setSphereStyle(1, false);
+        this.engine.updateTheme({ nodeSizeScale: 1.0, hubScale: 1.0, restBrightness: 0.38 });
+        byId<HTMLInputElement>('ctrl-node-scale').value = '1.00';
+        byId<HTMLElement>('val-node-scale').textContent = '1.00×';
+        byId<HTMLInputElement>('ctrl-hub-scale').value = '1.00';
+        byId<HTMLElement>('val-hub-scale').textContent = '1.00×';
+        byId<HTMLInputElement>('ctrl-brightness').value = '0.38';
+        byId<HTMLElement>('val-brightness').textContent = '0.38';
+        this.showToast('Esferas restauradas a Luz');
+      }
+    });
+
+    byId<HTMLButtonElement>('btn-theme-galactic').addEventListener('click', () => {
+      const isActive =
+        this.engine.getThemeConfig().sphereStyle === 6 && this.layoutMode === 'galactic';
+      if (!isActive) {
+        this.setLayoutMode('galactic', false);
+        this.setSphereStyle(6, false);
+        this.engine.updateTheme({
+          colorPalette: 'stellar',
+          useAdditiveBlending: true,
+          coreGradient: 0.84,
+          restBrightness: 0.44,
+          hdrCoreSoften: 1.18,
+          colorSaturation: 1.24,
+          opacity: 0.84,
+          edgeWidth: 0.72,
+          edgeCurvature: 1.15,
+          fogDensity: 0.34,
+          nodeSizeScale: 1.05,
+          hubScale: 1.15,
+        });
+        byId<HTMLInputElement>('ctrl-core-grad').value = '0.84';
+        byId<HTMLElement>('val-core-grad').textContent = '0.84';
+        byId<HTMLInputElement>('ctrl-brightness').value = '0.44';
+        byId<HTMLElement>('val-brightness').textContent = '0.44';
+        byId<HTMLInputElement>('ctrl-hdr-soften').value = '1.18';
+        byId<HTMLElement>('val-hdr-soften').textContent = '1.18';
+        byId<HTMLInputElement>('ctrl-saturation').value = '1.24';
+        byId<HTMLElement>('val-saturation').textContent = '1.24×';
+        byId<HTMLInputElement>('ctrl-opacity').value = '0.84';
+        byId<HTMLElement>('val-opacity').textContent = '0.84';
+        byId<HTMLInputElement>('ctrl-edge-width').value = '0.72';
+        byId<HTMLElement>('val-edge-width').textContent = '0.72×';
+        byId<HTMLInputElement>('ctrl-curv').value = '1.15';
+        byId<HTMLElement>('val-curv').textContent = '1.15';
+        byId<HTMLInputElement>('ctrl-fog').value = '0.34';
+        byId<HTMLElement>('val-fog').textContent = '0.34';
+        byId<HTMLInputElement>('ctrl-node-scale').value = '1.05';
+        byId<HTMLElement>('val-node-scale').textContent = '1.05×';
+        byId<HTMLInputElement>('ctrl-hub-scale').value = '1.15';
+        byId<HTMLElement>('val-hub-scale').textContent = '1.15×';
+        document.querySelectorAll<HTMLButtonElement>('[data-palette]').forEach((x) => {
+          x.classList.toggle('active', x.dataset.palette === 'stellar');
+        });
+        document.querySelectorAll<HTMLButtonElement>('[data-blend]').forEach((x) => {
+          x.classList.toggle('active', x.dataset.blend === 'additive');
+        });
+        this.renderClusterChips();
+        this.updateLegendBar();
+        this.engine.resetCamera(400);
+        this.showToast('✦ Tema Galaxia Estelar activado (espiral 3D + espectro HR + difracción JWST)');
+      } else {
+        this.setLayoutMode('organic', false);
+        this.setSphereStyle(1, false);
+        this.engine.updateTheme({
+          colorPalette: 'cosmic',
+          restBrightness: 0.38,
+          nodeSizeScale: 1.0,
+          hubScale: 1.0,
+        });
+        document.querySelectorAll<HTMLButtonElement>('[data-palette]').forEach((x) => {
+          x.classList.toggle('active', x.dataset.palette === 'cosmic');
+        });
+        this.renderClusterChips();
+        this.updateLegendBar();
+        this.showToast('Restaurado a Conectoma Orgánico 3D');
+      }
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-palette]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const mode = b.dataset.palette as ColorPaletteMode;
+        document.querySelectorAll<HTMLButtonElement>('[data-palette]').forEach((x) => {
+          x.classList.toggle('active', x === b);
+        });
+        this.engine.updateTheme({ colorPalette: mode });
+        this.renderClusterChips();
+        this.updateLegendBar();
+        const label =
+          mode === 'cosmic'
+            ? 'Cósmica (cero pastel)'
+            : mode === 'metallic'
+              ? 'Metálica'
+              : mode === 'stellar'
+                ? 'Estelar HR (galáctica)'
+                : 'OKLCH';
+        this.showToast(`Paleta: ${label}`);
+      });
+    });
+    bindSimSlider('ctrl-core-grad', 'val-core-grad', (coreGradient) => this.engine.updateTheme({ coreGradient }), (v) => v.toFixed(2));
     bindSimSlider('ctrl-brightness', 'val-brightness', (restBrightness) => this.engine.updateTheme({ restBrightness }), (v) => v.toFixed(2));
+    bindSimSlider('ctrl-hdr-soften', 'val-hdr-soften', (hdrCoreSoften) => this.engine.updateTheme({ hdrCoreSoften }), (v) => v.toFixed(2));
     bindSimSlider('ctrl-saturation', 'val-saturation', (colorSaturation) => this.engine.updateTheme({ colorSaturation }), (v) => `${v.toFixed(2)}×`);
     bindSimSlider('ctrl-opacity', 'val-opacity', (opacity) => this.engine.updateTheme({ opacity }), (v) => v.toFixed(2));
+    bindSimSlider('ctrl-edge-width', 'val-edge-width', (edgeWidth) => this.engine.updateTheme({ edgeWidth }), (v) => `${v.toFixed(2)}×`);
+    bindSimSlider('ctrl-edge-hier', 'val-edge-hier', (edgeHierarchy) => this.engine.updateTheme({ edgeHierarchy }), (v) => v.toFixed(2));
+    bindSimSlider('ctrl-edge-cvar', 'val-edge-cvar', (edgeColorVar) => this.engine.updateTheme({ edgeColorVar }), (v) => v.toFixed(2));
     bindSimSlider('ctrl-curv', 'val-curv', (edgeCurvature) => this.engine.updateTheme({ edgeCurvature }), (v) => v.toFixed(2));
     bindSimSlider('ctrl-fog', 'val-fog', (fogDensity) => this.engine.updateTheme({ fogDensity }), (v) => v.toFixed(2));
     bindSimSlider('ctrl-budget', 'val-budget', (pct) => this.engine.updateFilters({ edgeBudget: pct / 100 }), (v) => `${Math.round(v)}%`);

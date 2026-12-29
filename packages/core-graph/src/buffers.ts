@@ -52,6 +52,7 @@ export function allocateSimulationBuffers(
     edgeTargets: new Uint32Array(edgeCount),
     edgeWeights: new Float32Array(edgeCount),
     edgeKindFlags: new Uint8Array(edgeCount),
+    edgeRelationType: new Uint8Array(edgeCount),
     edgeControlPoints: new Float32Array(edgeCount * 3),
     edgeFocusState,
 

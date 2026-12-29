@@ -165,6 +165,7 @@ export class SemanticLabelOverlay {
     for (let i = 0; i < buffers.nodeCount; i++) {
       const node = nodes[i];
       if (!node) continue;
+      if (((flags[i] ?? 0) & NodeFlag.HIDDEN) !== 0) continue;
       const cl = clusters[buffers.nodeClusterIds[i]!];
       if (cl && cl.enabled === false) continue;
 
@@ -201,11 +202,28 @@ export class SemanticLabelOverlay {
       const sy = p[1]!;
       if (sx < 24 || sx > viewW - 24 || sy < 46 || sy > viewH - 34) continue;
 
+      const cls = node.noteClass;
+      const clsBoost =
+        cls === 'moc'
+          ? 95
+          : cls === 'project'
+            ? 88
+            : cls === 'concept'
+              ? 78
+              : cls === 'entity'
+                ? 72
+                : cls === 'synthesis'
+                  ? 68
+                  : cls === 'tag'
+                    ? (node.label.startsWith('#sub/') ? 62 : 20)
+                    : 0;
       const prio =
         (isPath ? 2000 : 0) +
         (isSel ? 1500 : 0) +
         (f > 1.8 ? 400 : 0) +
-        (isHub ? 140 : 0) -
+        (isHub ? 120 : 0) +
+        clsBoost +
+        Math.min(45, (node.degree ?? 0) * 0.35) -
         d;
       candidates.push({ prio, idx: i, sx, sy, isPath });
     }

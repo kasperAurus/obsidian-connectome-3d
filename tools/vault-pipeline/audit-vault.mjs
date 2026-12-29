@@ -27,6 +27,7 @@ const FOLDER_CLASS_MAP = {
   '30_Entidades': 'entity',
   '40_Proyectos': 'project',
   '50_Sintesis': 'synthesis',
+  '60_Escritos': 'personal_note',
   '90_Fuentes': 'source_chat',
 };
 

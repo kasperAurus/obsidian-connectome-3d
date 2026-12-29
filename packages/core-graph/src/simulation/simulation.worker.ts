@@ -5,6 +5,7 @@ import {
   type Vec3Tuple,
 } from '../types';
 import { runTopologicalAudit } from './audit';
+import { computeGalacticArmPlan } from './galactic';
 import { computeHierarchicalEdgeBundling, updateClusterCentroids } from './heb';
 import { createDeterministicRng, runHierarchicalLeiden } from './leiden';
 import { stepLinLogPhysics, type LinLogSimulationState } from './linlog';
@@ -152,6 +153,7 @@ function runTick(): void {
       sim.centroidsL0,
       sim.vaultCenter,
       sim.edgeControlPoints,
+      sim.config.layoutMode === 'galactic',
     );
     const hebOut = new Float32Array(sim.edgeControlPoints);
     workerScope.postMessage(
@@ -196,6 +198,17 @@ function runCommunitiesForActive(active: ActiveWorkerSim): void {
   active.countL1 = leiden.countL1;
   active.countL0 = leiden.countL0;
   active.modularityQ = leiden.modularityQ;
+  active.galacticPlan = computeGalacticArmPlan(
+    leiden.countL1,
+    leiden.countL0,
+    csrData.realCount,
+    csrData.realNodeIndices,
+    clusterL1,
+    clusterL0,
+    csrData.realOffsets,
+    csrData.realNeighbors,
+    csrData.realWeights,
+  );
 
   active.clusterColorsRgb = computeOklchPalette(
     leiden.countL1,
@@ -242,6 +255,7 @@ function runCommunitiesForActive(active: ActiveWorkerSim): void {
     active.centroidsL0,
     vaultCenter,
     active.edgeControlPoints,
+    active.config.layoutMode === 'galactic',
   );
 }
 
@@ -524,11 +538,15 @@ workerScope.onmessage = (event: MessageEvent<WorkerInboundMsg>): void => {
       const prevKr = sim.config.kr;
       const prevKtax = sim.config.ktax;
       const prevTheta = sim.config.thetaCold;
+      const prevLayout = sim.config.layoutMode ?? 'organic';
       sim.config = { ...sim.config, ...msg.config };
+      const nextLayout = sim.config.layoutMode ?? 'organic';
+      const layoutChanged = nextLayout !== prevLayout;
       const gammaChanged =
         Math.abs(sim.config.gamma1 - prevGamma1) > 0.001 ||
         Math.abs(sim.config.gamma0 - prevGamma0) > 0.001;
       const physicsChanged =
+        layoutChanged ||
         Math.abs(sim.config.ka - prevKa) > 0.001 ||
         Math.abs(sim.config.kr - prevKr) > 0.001 ||
         Math.abs(sim.config.ktax - prevKtax) > 0.0005 ||
@@ -538,14 +556,57 @@ workerScope.onmessage = (event: MessageEvent<WorkerInboundMsg>): void => {
         sendCommunitiesAndHeb(sim);
         emitAudit(sim);
       }
-      if (physicsChanged && sim.state === 'settled') {
-        for (let i = 0; i < sim.nodeCount; i++) {
-          if (((sim.nodeFlags[i] ?? 0) & NodeFlag.PINNED) === 0) {
-            sim.temperatures[i] = Math.max(sim.temperatures[i]!, 0.35);
+      if (physicsChanged && (sim.state === 'settled' || layoutChanged)) {
+        const reheatT = layoutChanged ? 0.96 : 0.35;
+        if (layoutChanged && nextLayout === 'galactic' && sim.galacticPlan) {
+          // Proyección inicial coherente con el plan espectral de brazos (mismos ángulos y radios exactos)
+          const plan = sim.galacticPlan;
+          const rng = createDeterministicRng(sim.seed ^ 0x57e11a);
+          const armStep = (Math.PI * 2) / Math.max(1, plan.numArms);
+          for (let i = 0; i < sim.nodeCount; i++) {
+            const fl = sim.nodeFlags[i] ?? 0;
+            if ((fl & NodeFlag.PINNED) !== 0 || (fl & NodeFlag.FUTURE) !== 0) continue;
+            const c = sim.clusterL1[i] ?? 0;
+            const arm = c < plan.clusterArm.length ? plan.clusterArm[c]! : 0;
+            let tx = 0;
+            let ty = 0;
+            let tz = 0;
+            if (arm < 0) {
+              const th = rng() * Math.PI * 2;
+              const rad = 5 + rng() * 26;
+              tx = Math.cos(th) * rad;
+              ty = Math.sin(th) * rad;
+              tz = (rng() - 0.5) * 24;
+            } else {
+              const s0 = sim.clusterL0[i] ?? 0;
+              const l0Off = s0 < plan.l0RadialOffset.length ? plan.l0RadialOffset[s0]! : 0;
+              const rBase = c < plan.clusterRadius.length ? plan.clusterRadius[c]! : 100;
+              const rT = Math.max(36, rBase + l0Off + (rng() - 0.5) * 16);
+              const thT =
+                arm * armStep +
+                plan.spiralTightness * Math.log(1 + rT / plan.spiralScaleR) +
+                (rng() - 0.5) * 0.22;
+              tx = Math.cos(thT) * rT;
+              ty = Math.sin(thT) * rT;
+              tz = (rng() - 0.5) * (16 * Math.exp(-rT / 85) + 7);
+            }
+            const i3 = i * 3;
+            sim.positions[i3] = sim.positions[i3]! * 0.15 + tx * 0.85;
+            sim.positions[i3 + 1] = sim.positions[i3 + 1]! * 0.15 + ty * 0.85;
+            sim.positions[i3 + 2] = sim.positions[i3 + 2]! * 0.15 + tz * 0.85;
           }
         }
+        for (let i = 0; i < sim.nodeCount; i++) {
+          if (((sim.nodeFlags[i] ?? 0) & NodeFlag.PINNED) === 0) {
+            sim.temperatures[i] = Math.max(sim.temperatures[i]!, reheatT);
+          }
+        }
+        if (layoutChanged) {
+          sim.prevForces.fill(0);
+          sim.globalSpeed = 0.85;
+        }
         sim.tick = 0;
-        sim.maxTicks = 70;
+        sim.maxTicks = layoutChanged ? 190 : 70;
         sim.calmTicks = 0;
         sim.isIncremental = false;
         sim.state = 'running';

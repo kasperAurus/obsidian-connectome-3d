@@ -68,6 +68,11 @@ export const PRIVACY_RULES = [
     severity: 'secret',
     regex: /\b(?:4\d{3}|5[1-5]\d{2}|3[47]\d{2}|6011)[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{3,4}\b/g,
   },
+  {
+    id: 'iban_account',
+    severity: 'secret',
+    regex: /\b[A-Z]{2}\d{2}[\s-]?(?:[A-Z0-9]{4}[\s-]?){2,6}[A-Z0-9]{1,4}\b/g,
+  },
 ];
 
 function passesLuhn(raw) {
@@ -85,6 +90,26 @@ function passesLuhn(raw) {
     dbl = !dbl;
   }
   return sum % 10 === 0;
+}
+
+function passesIbanMod97(raw) {
+  const clean = raw.replace(/[\s-]+/g, '').toUpperCase();
+  if (clean.length < 15 || clean.length > 34) return false;
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]+$/.test(clean)) return false;
+  const rearranged = clean.slice(4) + clean.slice(0, 4);
+  let rem = 0;
+  for (let i = 0; i < rearranged.length; i++) {
+    const code = rearranged.charCodeAt(i);
+    if (code >= 48 && code <= 57) {
+      rem = (rem * 10 + (code - 48)) % 97;
+    } else if (code >= 65 && code <= 90) {
+      const val = code - 55; // A=10 .. Z=35
+      rem = (rem * 100 + val) % 97;
+    } else {
+      return false;
+    }
+  }
+  return rem === 1;
 }
 
 /**
@@ -105,6 +130,7 @@ export function scanText(text) {
     let c = 0;
     while ((m = rule.regex.exec(text)) !== null) {
       if (rule.id === 'card_number' && !passesLuhn(m[0])) continue;
+      if (rule.id === 'iban_account' && !passesIbanMod97(m[0])) continue;
       c++;
     }
     if (c > 0) {
@@ -136,6 +162,7 @@ export function redactSensitive(text, { redactPii = false } = {}) {
     rule.regex.lastIndex = 0;
     out = out.replace(rule.regex, (match) => {
       if (rule.id === 'card_number' && !passesLuhn(match)) return match;
+      if (rule.id === 'iban_account' && !passesIbanMod97(match)) return match;
       redactedCount++;
       return `[REDACTED:${rule.id.toUpperCase()}]`;
     });

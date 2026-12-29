@@ -1,9 +1,11 @@
 import {
   AuxNodeFlag,
+  EdgeRelationType,
   NodeFlag,
   type GraphDataset,
   type GraphFilterState,
   type GraphNode,
+  type NoteClassType,
   type RoiBridgeDiagnostic,
 } from '../types';
 import { ensureDatasetCsr } from './pathfinder';
@@ -28,7 +30,39 @@ export function computeFocusAndLensMasks(
   const ef = b.edgeFocusState;
   const flags = b.nodeFlags;
   const auxFlags = b.nodeAuxFlags;
+  const relTypes = b.edgeRelationType;
   const csr = ensureDatasetCsr(dataset);
+
+  // 0. Aplicar máscara de colecciones / clases ontológicas (`hiddenClasses`)
+  const hiddenSet =
+    filters.hiddenClasses && filters.hiddenClasses.length > 0
+      ? new Set<NoteClassType>(filters.hiddenClasses)
+      : null;
+
+  for (let i = 0; i < N; i++) {
+    const node = dataset.nodes[i];
+    const cls: NoteClassType =
+      node?.noteClass ??
+      (node?.domain === 'Tag'
+        ? 'tag'
+        : node?.isFuture
+          ? 'future_concept'
+          : 'other');
+    const shouldHide = hiddenSet !== null && hiddenSet.has(cls);
+    if (shouldHide) flags[i] = flags[i]! | NodeFlag.HIDDEN;
+    else flags[i] = flags[i]! & ~NodeFlag.HIDDEN;
+  }
+
+  const applyHiddenEdgeCull = (): void => {
+    if (!hiddenSet) return;
+    for (let e = 0; e < E; e++) {
+      const s = b.edgeSources[e]!;
+      const t = b.edgeTargets[e]!;
+      if (((flags[s]! | flags[t]!) & NodeFlag.HIDDEN) !== 0) {
+        ef[e * 2] = -1.0;
+      }
+    }
+  };
 
   // Reset de aristas
   for (let e = 0; e < E; e++) {
@@ -52,6 +86,7 @@ export function computeFocusAndLensMasks(
         ef[edgeIdx * 2 + 1] = dirCode;
       }
     });
+    applyHiddenEdgeCull();
     return null;
   }
 
@@ -75,6 +110,7 @@ export function computeFocusAndLensMasks(
         if (nf[t]! < 1.0) nf[t] = 1.8;
       }
     }
+    applyHiddenEdgeCull();
     return null;
   }
 
@@ -119,6 +155,7 @@ export function computeFocusAndLensMasks(
       }
     }
 
+    applyHiddenEdgeCull();
     return {
       selectedClusterCount: selZones.size,
       bridgeEdgeCount,
@@ -190,11 +227,47 @@ export function computeFocusAndLensMasks(
         ef[e * 2] = nf[s]! > 1.0 && nf[t]! > 1.0 ? 2.0 : 0.0;
       }
     }
+    applyHiddenEdgeCull();
+    return null;
+  }
+
+  // Prioridad 4.5: Filtro de relación tipada 3D (`continues`, `contradicts`, `concepts`, `sources`, `related`, `parent`, `tag`, `project`)
+  if (filters.relationFilter !== undefined && filters.relationFilter !== 'all') {
+    const targetRel = filters.relationFilter;
+    nf.fill(0.0);
+    const dirCode =
+      targetRel === EdgeRelationType.CONTINUES
+        ? 6.0
+        : targetRel === EdgeRelationType.CONTRADICTS
+          ? 7.0
+          : targetRel === EdgeRelationType.SOURCES || targetRel === EdgeRelationType.PROJECT
+            ? 8.0
+            : targetRel === EdgeRelationType.TAG
+              ? 9.0
+              : 0.0;
+
+    for (let e = 0; e < E; e++) {
+      const s = b.edgeSources[e]!;
+      const t = b.edgeTargets[e]!;
+      if (((flags[s]! | flags[t]!) & NodeFlag.HIDDEN) !== 0) {
+        ef[e * 2] = -1.0;
+        continue;
+      }
+      if (relTypes[e] === targetRel) {
+        ef[e * 2] = 2.6;
+        ef[e * 2 + 1] = dirCode;
+        nf[s] = 2.4;
+        nf[t] = 2.4;
+      } else {
+        ef[e * 2] = -1.0;
+      }
+    }
     return null;
   }
 
   // Prioridad 5: Global
   nf.fill(1.0);
+  applyHiddenEdgeCull();
   return null;
 }
 

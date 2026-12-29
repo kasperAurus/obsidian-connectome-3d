@@ -6,6 +6,7 @@ import {
   type Vec3Tuple,
 } from '../types';
 import { updateClusterCentroids } from './heb';
+import type { GalacticArmPlan } from './galactic';
 import type { FlatOctreePool } from './octree';
 
 export interface LinLogSimulationState {
@@ -37,6 +38,7 @@ export interface LinLogSimulationState {
   fullCsr: CsrAdjacency;
   octree: FlatOctreePool;
   config: TopologySimConfig;
+  galacticPlan?: GalacticArmPlan;
 
   globalSpeed: number;
   tick: number;
@@ -113,6 +115,9 @@ export function stepLinLogPhysics(st: LinLogSimulationState): StepPhysicsResult 
   }
 
   // 2. Atracción LinLog sobre aristas reales (excluye FUTURE_LINK y extremos FUTURE)
+  const isGalactic = config.layoutMode === 'galactic';
+  const gPlan = st.galacticPlan;
+  const gArmArr = gPlan?.clusterArm;
   for (let e = 0; e < edgeCount; e++) {
     if (((edgeKindFlags[e] ?? 0) & EdgeKindFlag.FUTURE_LINK) !== 0) continue;
     const u = edgeSources[e]!;
@@ -130,7 +135,24 @@ export function stepLinLogPhysics(st: LinLogSimulationState): StepPhysicsResult 
     const dy = positions[v3 + 1]! - positions[u3 + 1]!;
     const dz = positions[v3 + 2]! - positions[u3 + 2]!;
     const d = Math.hypot(dx, dy, dz);
-    const factor = ka * edgeWeights[e]! * (Math.log1p(d) / (d + 1e-4));
+    // En modo galáctico:
+    // - Mismo campo o mismo brazo espiral -> 85–100% tracción (forma brazos continuos trenzados)
+    // - Brazos distintos -> 20% tracción (evita que tiren en contradicción a través del vacío inter-brazo)
+    let crossScale = 1.0;
+    if (isGalactic && gArmArr) {
+      const cu = clusterL1[u]!;
+      const cv = clusterL1[v]!;
+      if (cu !== cv) {
+        const au = cu < gArmArr.length ? gArmArr[cu]! : -1;
+        const av = cv < gArmArr.length ? gArmArr[cv]! : -1;
+        if (au >= 0 && av >= 0 && au !== av) {
+          crossScale = 0.20;
+        } else {
+          crossScale = 0.85;
+        }
+      }
+    }
+    const factor = ka * crossScale * edgeWeights[e]! * (Math.log1p(d) / (d + 1e-4));
     const fx = dx * factor;
     const fy = dy * factor;
     const fz = dz * factor;
@@ -143,9 +165,15 @@ export function stepLinLogPhysics(st: LinLogSimulationState): StepPhysicsResult 
     forces[v3 + 2] = forces[v3 + 2]! - fz;
   }
 
-  // 3. Gravedad central acotada + sesgo taxonómico opcional + anclaje incremental
+  // 3. Gravedad central acotada + sesgo taxonómico + potencial galáctico espiral ortogonal + anclaje incremental
   const kAnchor = st.isIncremental ? config.kAnchor : 0.0;
   const migrationThreshold = 42.0;
+  const numArms = gPlan?.numArms ?? (Math.max(1, st.countL1) >= 6 ? 3 : 2);
+  const armStepAngle = (Math.PI * 2) / Math.max(1, numArms);
+  const spiralTightness = gPlan?.spiralTightness ?? 2.35;
+  const spiralScaleR = gPlan?.spiralScaleR ?? 44.0;
+  const gRadArr = gPlan?.clusterRadius;
+  const gL0Off = gPlan?.l0RadialOffset;
 
   let totalSwing = 0;
   let totalTraction = 0;
@@ -160,12 +188,58 @@ export function stepLinLogPhysics(st: LinLogSimulationState): StepPhysicsResult 
     const mi = masses[i]!;
 
     const r = Math.hypot(px, py, pz);
-    const gMag = (kg * mi) / (r + 12.0);
+    const gMag = (kg * (isGalactic ? 0.35 : 1.0) * mi) / (r + 12.0);
     forces[i3] = forces[i3]! - px * gMag;
     forces[i3 + 1] = forces[i3 + 1]! - py * gMag;
     forces[i3 + 2] = forces[i3 + 2]! - pz * gMag;
 
-    if (kTax > 0) {
+    if (isGalactic && gArmArr && gRadArr) {
+      // Base cilíndrico-espiral ORTOGONAL (e_r ⊥ e_theta ⊥ e_z):
+      // Ninguna fuerza compite contra la otra; los campos hermanos fluyen en serie a lo largo del mismo brazo.
+      const c = clusterL1[i]!;
+      const arm = c < gArmArr.length ? gArmArr[c]! : 0;
+      const rXy = Math.hypot(px, py);
+
+      if (arm < 0) {
+        // Bulbo central (campo puente de mayor centralidad multi-dominio)
+        const kBulgeXY = 0.13;
+        forces[i3] = forces[i3]! - px * kBulgeXY;
+        forces[i3 + 1] = forces[i3 + 1]! - py * kBulgeXY;
+        forces[i3 + 2] = forces[i3 + 2]! - pz * 0.14;
+      } else {
+        const s0 = st.clusterL0[i] ?? 0;
+        const l0Off = gL0Off && s0 < gL0Off.length ? gL0Off[s0]! : 0;
+        const rBase = c < gRadArr.length ? gRadArr[c]! : 100.0;
+        const rNodeTarget = Math.max(38.0, rBase + l0Off);
+
+        // 1) Componente puramente RADIAL (e_r): sitúa cada campo y sub-cúmulo L0 en su tramo del brazo
+        const safeR = Math.max(1.0, rXy);
+        const ux = px / safeR;
+        const uy = py / safeR;
+        const radialErr = rNodeTarget - rXy;
+        const kRadial = 0.095;
+        forces[i3] = forces[i3]! + ux * radialErr * kRadial;
+        forces[i3 + 1] = forces[i3 + 1]! + uy * radialErr * kRadial;
+
+        // 2) Componente puramente TANGENCIAL (e_theta ⊥ e_r): canaliza suavemente sobre la curva logarítmica
+        const curTheta = Math.atan2(py, px);
+        const ridgeTheta = arm * armStepAngle + spiralTightness * Math.log(1.0 + safeR / spiralScaleR);
+        let dTheta = ridgeTheta - curTheta;
+        while (dTheta > Math.PI) dTheta -= Math.PI * 2;
+        while (dTheta < -Math.PI) dTheta += Math.PI * 2;
+        // Sin saturar en pi: usar ángulo directo suavizado para evitar puntos de estancamiento opuestos
+        const arcErr = dTheta * Math.min(safeR, 140.0);
+        const kChannel = 0.24;
+        forces[i3] = forces[i3]! - uy * arcErr * kChannel;
+        forces[i3 + 1] = forces[i3 + 1]! + ux * arcErr * kChannel;
+
+        // 3) Componente puramente VERTICAL (e_z ⊥ disco): disco oblato 3D con alabeo cósmico suave
+        const warpFactor = Math.max(0, Math.min(1, (rXy - 65.0) / 115.0));
+        const warpZ = 9.0 * Math.sin(2.0 * curTheta) * warpFactor;
+        const diskTightness = 0.16 + 0.24 * (1.0 - Math.exp(-rXy / 44.0));
+        forces[i3 + 2] = forces[i3 + 2]! + (warpZ - pz) * diskTightness;
+      }
+    } else if (kTax > 0) {
       const c = clusterL1[i]!;
       const c3 = c * 3;
       if (c3 + 2 < centroidsL1.length) {

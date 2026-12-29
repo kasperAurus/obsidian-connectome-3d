@@ -289,6 +289,7 @@ export class BarnesHutWorkerDriver implements ISimulationDriver {
         }
 
         const nextClusters: FieldCluster[] = [];
+        const usedClusterLabels = new Set<string>();
         for (let k = 0; k < msg.clusterCountL1; k++) {
           const r = msg.clusterColorsRgb[k * 3] ?? 0.22;
           const g = msg.clusterColorsRgb[k * 3 + 1] ?? 0.74;
@@ -297,7 +298,7 @@ export class BarnesHutWorkerDriver implements ISimulationDriver {
           nextClusters.push({
             index: k,
             id: `leiden:${k}`,
-            label: deriveSemanticClusterLabel(ds.nodes, b.nodeClusterIds, k),
+            label: deriveSemanticClusterLabel(ds.nodes, b.nodeClusterIds, k, usedClusterLabels),
             sourceType: 'leiden',
             colorHex: rgbNormalizedToHex(r, g, bl),
             colorRgb: [r, g, bl],

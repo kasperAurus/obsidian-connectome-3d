@@ -18,7 +18,42 @@ export type FocusMode = 'global' | 'sphere' | 'neighborhood';
 
 export type LensMode = 'topics' | 'recency' | 'bridges' | 'density';
 
-export type SphereStyle = 0 | 1 | 2 | 3 | 4;
+/** 0=Vidrio MatCap, 1=Luz, 2=Blanco, 3=Anillo, 4=Mate, 5=Agujero Negro, 6=Estelar (difracción) */
+export type SphereStyle = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+
+export type ColorPaletteMode = 'cosmic' | 'metallic' | 'stellar' | 'oklch';
+
+export type LayoutMode = 'organic' | 'galactic';
+
+export type TagNodeMode = 'off' | 'classic' | 'selective';
+
+export type NoteClassType =
+  | 'moc'
+  | 'concept'
+  | 'entity'
+  | 'project'
+  | 'synthesis'
+  | 'personal_note'
+  | 'source_chat'
+  | 'tag'
+  | 'future_concept'
+  | 'other';
+
+/** Predicados semánticos tipados para aristas 3D (`buffers.edgeRelationType`). */
+export const EdgeRelationType = {
+  GENERAL: 0,
+  PARENT: 1,
+  CONCEPTS: 2,
+  ENTITIES: 3,
+  SOURCES: 4,
+  CONTINUES: 5,
+  RELATED: 6,
+  CONTRADICTS: 7,
+  TAG: 8,
+  PROJECT: 9,
+} as const;
+
+export type EdgeRelationTypeValue = (typeof EdgeRelationType)[keyof typeof EdgeRelationType];
 
 /** Bitmask para `GraphSimulationBuffers.nodeFlags` (Uint8Array). */
 export const NodeFlag = {
@@ -65,6 +100,7 @@ export interface GraphNode {
   clusterId: number;
   secondaryClusterIds?: number[];
   hostRef?: string;
+  noteClass?: NoteClassType;
   domain?: string;
   tags?: string[];
   degree: number;
@@ -84,6 +120,7 @@ export interface GraphEdge {
   targetIndex: number;
   weight: number;
   kindFlags: number;
+  relationType?: EdgeRelationTypeValue;
 }
 
 /** Campo asociativo / comunidad emergente (`c_k`) que agrupa neuronas relacionadas. */
@@ -141,6 +178,7 @@ export interface GraphSimulationBuffers {
   edgeTargets: Uint32Array;
   edgeWeights: Float32Array;
   edgeKindFlags: Uint8Array;
+  edgeRelationType: Uint8Array;
   edgeControlPoints: Float32Array;
   edgeFocusState: Float32Array; // stride 2: [focus, dirMode]
 
@@ -189,6 +227,8 @@ export interface GraphFilterState {
   pathNodeIndices?: number[];
   pathEdgeDirections?: Map<number, 4 | 5>;
   edgeBudget?: number;
+  hiddenClasses?: NoteClassType[];
+  relationFilter?: EdgeRelationTypeValue | 'all';
 }
 
 export interface GraphThemeConfig {
@@ -212,6 +252,12 @@ export interface GraphThemeConfig {
   colorSaturation?: number;
   opacity?: number;
   fogDensity?: number;
+  edgeWidth?: number;
+  edgeHierarchy?: number;
+  edgeColorVar?: number;
+  hdrCoreSoften?: number;
+  colorPalette?: ColorPaletteMode;
+  coreGradient?: number;
   lodDebug?: boolean;
   baseDpr?: number;
   injectPulse?: number;
@@ -231,6 +277,7 @@ export interface TopologySimConfig {
   maxDisp: number;
   maxTicksGenesis: number;
   maxTicksIncremental: number;
+  layoutMode?: LayoutMode;
 }
 
 export interface AuditReport {
@@ -353,19 +400,20 @@ export interface ISimulationDriver {
 }
 
 export const DEFAULT_TOPOLOGY_CONFIG: TopologySimConfig = {
-  ka: 1.0,
-  kr: 22.0,
+  ka: 0.60,
+  kr: 30.0,
   epsR: 1.8,
-  kg: 0.18,
-  gamma1: 0.75,
-  gamma0: 1.60,
-  thetaHot: 1.05,
-  thetaCold: 0.75,
-  ktax: 0.0,
+  kg: 0.24,
+  gamma1: 1.25,
+  gamma0: 2.25,
+  thetaHot: 1.00,
+  thetaCold: 0.80,
+  ktax: 0.014,
   kAnchor: 0.45,
   maxDisp: 8.0,
   maxTicksGenesis: 320,
   maxTicksIncremental: 80,
+  layoutMode: 'organic',
 };
 
 export const DEFAULT_CAMERA_STATE: CameraState = {
@@ -379,7 +427,7 @@ export const DEFAULT_CAMERA_STATE: CameraState = {
 };
 
 export const DEFAULT_FILTER_STATE: GraphFilterState = {
-  minEdgeWeight: 0.12,
+  minEdgeWeight: 0.28,
   enabledClusterIds: null,
   focusMode: 'global',
   focusNodeIndex: null,
@@ -395,13 +443,15 @@ export const DEFAULT_FILTER_STATE: GraphFilterState = {
   roiClusterIndices: [],
   radarMode: false,
   pathNodeIndices: [],
-  edgeBudget: 0.72,
+  edgeBudget: 0.90,
+  hiddenClasses: [],
+  relationFilter: 'all',
 };
 
 export const DEFAULT_THEME_CONFIG: GraphThemeConfig = {
   backgroundColorHex: '#000000',
-  useAdditiveBlending: false,
-  edgeCurvature: 0.68,
+  useAdditiveBlending: true,
+  edgeCurvature: 1.05,
   globalOpacityRange: [0.06, 0.30],
   focusOpacityRange: [0.86, 1.0],
   nodeSizeRange: [0.68, 3.8],
@@ -410,24 +460,91 @@ export const DEFAULT_THEME_CONFIG: GraphThemeConfig = {
   synapticPulseSpeed: 0.55,
   synapticPulseIntensity: 1.15,
   labelMaxDistance: 260,
-  sphereStyle: 0,
+  sphereStyle: 1,
   nodeSizeScale: 1.0,
   hubScale: 1.0,
-  restBrightness: 0.33,
-  colorSaturation: 1.35,
-  opacity: 0.86,
-  fogDensity: 0.32,
+  restBrightness: 0.38,
+  colorSaturation: 1.18,
+  opacity: 0.88,
+  fogDensity: 0.42,
+  edgeWidth: 0.72,
+  edgeHierarchy: 0.72,
+  edgeColorVar: 0.55,
+  hdrCoreSoften: 1.05,
+  colorPalette: 'cosmic',
+  coreGradient: 0.78,
   lodDebug: false,
-  baseDpr: 1.25,
+  baseDpr: 2.0,
   injectPulse: 0.0,
   defaultClusterPalette: [
-    '#38BDF8',
-    '#A855F7',
-    '#F97316',
-    '#2DD4BF',
-    '#F43F5E',
-    '#FACC15',
-    '#60A5FA',
-    '#34D399',
+    '#D91E36',
+    '#1D56E8',
+    '#E07800',
+    '#009E73',
+    '#7A28E6',
+    '#008FA8',
+    '#C43E1C',
+    '#D4A00A',
   ],
 };
+
+/** Paleta Cósmica Profunda (cero pastel: pigmentos joya/nebulosa de alta croma y baja luminosidad). */
+export const COSMIC_PALETTE_HEX: readonly string[] = [
+  '#D91E36', // Rubí carmesí profundo
+  '#1D56E8', // Cobalto cósmico
+  '#E07800', // Ámbar solar intenso
+  '#009E73', // Esmeralda abisal
+  '#7A28E6', // Amatista imperial
+  '#008FA8', // Cian oceánico oscuro
+  '#C43E1C', // Cobre incandescente
+  '#D4A00A', // Oro viejo
+  '#A8185B', // Granate borgoña
+  '#2B3DD4', // Índigo estelar
+  '#168A4A', // Jade profundo
+  '#B85A18', // Terracota cósmica
+  '#5C24C2', // Púrpura nebulosa
+  '#0F766E', // Petróleo bioluminiscente
+  '#991B1B', // Escarlata oscuro
+];
+
+/** Paleta Metálica (aleaciones anodizadas, oro bruñido, cobre fundido, titanio y bronce — cero pastel). */
+export const METALLIC_PALETTE_HEX: readonly string[] = [
+  '#D49B2A', // Oro bruñido
+  '#2B62B8', // Acero cobalto anodizado
+  '#C4452B', // Cobre fundido
+  '#1B8E78', // Bronce verdigris
+  '#8C9EB5', // Platino / titanio frío
+  '#B0223A', // Carmín metálico
+  '#6B42C2', // Cromo amatista
+  '#B87820', // Latón antiguo
+  '#287E9C', // Acero turquesa
+  '#9E3254', // Níquel granate
+  '#4E6E8E', // Plomo zafiro
+  '#C28538', // Electro / bronce claro
+  '#3E8058', // Jade metálico
+  '#7858A8', // Iridio violeta
+  '#8A4A28', // Bronce oscuro
+];
+
+/**
+ * Paleta Estelar Galáctica (espectro astrofísico HR inspirado en Recencia):
+ * núcleo/bulbo en marfil incandescente y oro solar → brazos medios en cian hielo y cerúleo →
+ * brazos exteriores y halo en zafiro profundo e índigo galáctico (cero verde neón ni rosa pastel).
+ */
+export const STELLAR_PALETTE_HEX: readonly string[] = [
+  '#FDE68A', // Bulbo · Marfil incandescente (Recencia hot)
+  '#F59E0B', // Núcleo interno · Ámbar solar (Recencia warm)
+  '#38BDF8', // Brazo joven · Cian hielo estelar (Recencia mid)
+  '#E07818', // Cúmulo cálido · Cobre solar
+  '#0EA5E9', // Brazo ionizado · Azul cerúleo
+  '#2563EB', // Brazo medio · Zafiro galáctico
+  '#FBBF24', // Estrella G · Oro brillante
+  '#1D4ED8', // Brazo exterior · Azul abisal
+  '#60A5FA', // Estrella A · Azul estelar pálido
+  '#D97706', // Estrella K · Ocre incandescente
+  '#3B38B8', // Halo exterior · Índigo profundo (Recencia cold)
+  '#0284C7', // Corriente · Cian oceánico
+  '#4F46E5', // Polvo cósmico · Zafiro violáceo
+  '#B45309', // Gigante K/M · Ámbar oscuro
+  '#93C5FD', // Bruma estelar · Hielo astral
+];

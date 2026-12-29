@@ -388,7 +388,7 @@ export class ConnectomeEngine {
     const width = Math.max(1, Math.floor(explicitWidth ?? this.container.clientWidth));
     const height = Math.max(1, Math.floor(explicitHeight ?? this.container.clientHeight));
     const rawDpr = this.getRawDpr();
-    const maxDpr = this.theme.baseDpr ?? 1.25;
+    const maxDpr = this.theme.baseDpr ?? 2.0;
     const dpr = Math.min(rawDpr, maxDpr) * this.dynamicScaleFactor;
 
     this.widthCss = width;
@@ -632,15 +632,16 @@ export class ConnectomeEngine {
   }
 
   private triggerDynamicDpr(): void {
-    if (this.dynamicScaleFactor !== 0.85) {
-      this.dynamicScaleFactor = 0.85;
-      this.resize();
-    }
-    if (this.dynScaleTimer !== null) clearTimeout(this.dynScaleTimer);
-    this.dynScaleTimer = setTimeout(() => {
+    // Mantener DPR estable durante órbita/zoom para evitar realocación del FBO HDR
+    // (recrear canvas + framebuffer en cada arrastre/rueda provoca parpadeos y saltos de tamaño).
+    if (this.dynamicScaleFactor !== 1.0) {
       this.dynamicScaleFactor = 1.0;
       this.resize();
-    }, 180);
+    }
+    if (this.dynScaleTimer !== null) {
+      clearTimeout(this.dynScaleTimer);
+      this.dynScaleTimer = null;
+    }
   }
 
   private emitMetrics(frameTimeMs: number): void {

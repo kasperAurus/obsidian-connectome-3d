@@ -1,8 +1,13 @@
+import { hexToRgbNormalized } from '../buffers';
 import { mat4Create, mat4LookAt, mat4Multiply, mat4Perspective } from '../math/mat4';
 import {
   AuxNodeFlag,
+  COSMIC_PALETTE_HEX,
+  METALLIC_PALETTE_HEX,
   NodeFlag,
+  STELLAR_PALETTE_HEX,
   type CameraState,
+  type ColorPaletteMode,
   type GraphDataset,
   type GraphFilterState,
   type GraphSimulationBuffers,
@@ -13,6 +18,7 @@ import {
 } from '../types';
 import { buildMatCapAtlasCanvas } from './matcap';
 import {
+  EDGE_BEZIER_SEGMENTS,
   EDGE_BEZIER_VERTS,
   EDGE_FRAGMENT_SHADER,
   EDGE_VERTEX_SHADER,
@@ -20,6 +26,8 @@ import {
   HUB_VERTEX_SHADER,
   POINTS_FRAGMENT_SHADER,
   POINTS_VERTEX_SHADER,
+  TONEMAP_FRAGMENT_SHADER,
+  TONEMAP_VERTEX_SHADER,
   WIRE_FRAGMENT_SHADER,
   WIRE_VERTEX_SHADER,
 } from './shaders';
@@ -54,16 +62,27 @@ export class WebGL2RendererBackend implements IRendererBackend {
   private progPts: WebGLProgram | null = null;
   private progHub: WebGLProgram | null = null;
   private progWire: WebGLProgram | null = null;
+  private progTone: WebGLProgram | null = null;
 
   private uEdge: UniformMap = {};
   private uPts: UniformMap = {};
   private uHub: UniformMap = {};
   private uWire: UniformMap = {};
+  private uTone: UniformMap = {};
 
   private vaoEdge: WebGLVertexArrayObject | null = null;
   private vaoPts: WebGLVertexArrayObject | null = null;
   private vaoHub: WebGLVertexArrayObject | null = null;
   private vaoWire: WebGLVertexArrayObject | null = null;
+  private vaoTone: WebGLVertexArrayObject | null = null;
+
+  private hdrFbo: WebGLFramebuffer | null = null;
+  private hdrTex: WebGLTexture | null = null;
+  private hdrDepth: WebGLRenderbuffer | null = null;
+  private hdrSupported = false;
+  private hdrReady = false;
+  private hdrWidth = 0;
+  private hdrHeight = 0;
 
   private bufEdgeT: WebGLBuffer | null = null;
   private bufEdgeP0: WebGLBuffer | null = null;
@@ -87,6 +106,8 @@ export class WebGL2RendererBackend implements IRendererBackend {
 
   private dataset: GraphDataset | null = null;
   private hubIndices: Int32Array = new Int32Array(0);
+  private hubSortOrder: Int32Array = new Int32Array(0);
+  private hubSortDepth: Float32Array = new Float32Array(0);
 
   // Scratch buffers preasignados (Zero-GC en syncDynamicBuffers / renderFrame)
   private edgeP0Arr: Float32Array = new Float32Array(0);
@@ -99,17 +120,22 @@ export class WebGL2RendererBackend implements IRendererBackend {
   private hubPosArr: Float32Array = new Float32Array(0);
   private hubMetaArr: Float32Array = new Float32Array(0);
   private hubStateArr: Float32Array = new Float32Array(0);
+  private hubSortedPosArr: Float32Array = new Float32Array(0);
+  private hubSortedMetaArr: Float32Array = new Float32Array(0);
+  private hubSortedStateArr: Float32Array = new Float32Array(0);
 
   private readonly viewMat = mat4Create();
   private readonly projMat = mat4Create();
   private readonly viewProjMat = mat4Create();
   private readonly clusterColorUniform = new Float32Array(16 * 3);
+  private readonly clusterCentroidUniform = new Float32Array(16 * 3);
   private readonly clusterVisibleUniform = new Float32Array(16);
   private readonly focusCenterScratch = new Float32Array(3);
   private readonly camPosScratch = new Float32Array(3);
 
   private viewWidthCss = 1;
   private viewHeightCss = 1;
+  private pixelWidth = 1;
   private pixelHeight = 1;
   private contextLost = false;
   private lastDrawCalls = 0;
@@ -181,6 +207,11 @@ export class WebGL2RendererBackend implements IRendererBackend {
     }
     this.hubIndices = new Int32Array(hubs);
     const H = this.hubIndices.length;
+    this.hubSortOrder = new Int32Array(H);
+    this.hubSortDepth = new Float32Array(H);
+    for (let h = 0; h < H; h++) {
+      this.hubSortOrder[h] = h;
+    }
 
     // Preasignar arrays para GPU
     this.edgeP0Arr = new Float32Array(E * 3);
@@ -196,7 +227,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       this.edgeMetaArr[e4] = b.edgeWeights[e]!;
       this.edgeMetaArr[e4 + 1] = b.nodeClusterIds[s]!;
       this.edgeMetaArr[e4 + 2] = b.nodeClusterIds[t]!;
-      this.edgeMetaArr[e4 + 3] = b.edgeKindFlags[e]!;
+      this.edgeMetaArr[e4 + 3] = (b.edgeKindFlags[e]! & 255) | ((b.edgeRelationType[e] ?? 0) << 8);
 
       this.edgeStateArr[e4] = b.edgeFocusState[e * 2] ?? 1.0;
       this.edgeStateArr[e4 + 1] = b.edgeFocusState[e * 2 + 1] ?? 0.0;
@@ -209,17 +240,22 @@ export class WebGL2RendererBackend implements IRendererBackend {
       this.edgeLensArr[e4 + 3] = b.nodeInfoDensity[t] ?? 0.35;
     }
 
-    // VAO Fibras
+    // VAO Fibras (Cintas Bézier instanciadas en espacio de pantalla — gl.TRIANGLE_STRIP)
     gl.bindVertexArray(this.vaoEdge);
 
-    const tSamples = new Float32Array(EDGE_BEZIER_VERTS);
-    for (let k = 0; k < EDGE_BEZIER_VERTS; k++) {
-      tSamples[k] = k / (EDGE_BEZIER_VERTS - 1);
+    const ribbonVerts = new Float32Array(EDGE_BEZIER_VERTS * 2);
+    for (let k = 0; k <= EDGE_BEZIER_SEGMENTS; k++) {
+      const t = k / EDGE_BEZIER_SEGMENTS;
+      const off = k * 4;
+      ribbonVerts[off] = t;
+      ribbonVerts[off + 1] = -1.0;
+      ribbonVerts[off + 2] = t;
+      ribbonVerts[off + 3] = 1.0;
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgeT);
-    gl.bufferData(gl.ARRAY_BUFFER, tSamples, gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, ribbonVerts, gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 1, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     gl.vertexAttribDivisor(0, 0);
 
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgeP0);
@@ -290,10 +326,13 @@ export class WebGL2RendererBackend implements IRendererBackend {
     gl.enableVertexAttribArray(2);
     gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 0, 0);
 
-    // VAO Hubs instanciados (Quads con depthWrite)
+    // VAO Hubs instanciados (Quads ordenados back-to-front sin conflictos de Z-buffer)
     this.hubPosArr = new Float32Array(H * 3);
     this.hubMetaArr = new Float32Array(H * 4);
     this.hubStateArr = new Float32Array(H * 4);
+    this.hubSortedPosArr = new Float32Array(H * 3);
+    this.hubSortedMetaArr = new Float32Array(H * 4);
+    this.hubSortedStateArr = new Float32Array(H * 4);
     for (let h = 0; h < H; h++) {
       const idx = this.hubIndices[h]!;
       const h4 = h * 4;
@@ -471,8 +510,51 @@ export class WebGL2RendererBackend implements IRendererBackend {
       this.canvas.width = w;
       this.canvas.height = h;
     }
+    this.pixelWidth = w;
     this.pixelHeight = h;
+    this.ensureHdrTarget(w, h);
     gl.viewport(0, 0, w, h);
+  }
+
+  private ensureHdrTarget(w: number, h: number): void {
+    const gl = this.gl;
+    if (!gl || !this.hdrSupported || this.contextLost) {
+      this.hdrReady = false;
+      return;
+    }
+    if (this.hdrReady && this.hdrWidth === w && this.hdrHeight === h) return;
+
+    if (!this.hdrFbo) this.hdrFbo = gl.createFramebuffer();
+    if (!this.hdrTex) this.hdrTex = gl.createTexture();
+    if (!this.hdrDepth) this.hdrDepth = gl.createRenderbuffer();
+
+    gl.bindTexture(gl.TEXTURE_2D, this.hdrTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    gl.bindRenderbuffer(gl.RENDERBUFFER, this.hdrDepth);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.hdrFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.hdrTex, 0);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.hdrDepth);
+
+    const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+
+    if (status === gl.FRAMEBUFFER_COMPLETE) {
+      this.hdrReady = true;
+      this.hdrWidth = w;
+      this.hdrHeight = h;
+    } else {
+      this.hdrReady = false;
+      this.hdrSupported = false;
+    }
   }
 
   public renderFrame(
@@ -514,15 +596,18 @@ export class WebGL2RendererBackend implements IRendererBackend {
     this.camPosScratch[1] = camera.position[1];
     this.camPosScratch[2] = camera.position[2];
 
-    this.populateClusterUniforms(ds, filters);
+    this.populateClusterUniforms(ds, filters, theme);
 
     const sphereStyle = theme.sphereStyle ?? 0;
     const nodeSizeScale = theme.nodeSizeScale ?? 1.0;
     const hubScale = theme.hubScale ?? 1.0;
-    const idleBright = theme.restBrightness ?? 0.33;
-    const colorInt = theme.colorSaturation ?? 1.35;
-    const opacity = theme.opacity ?? 0.86;
-    const fogDensity = theme.fogDensity ?? 0.32;
+    const idleBright = theme.restBrightness ?? 0.38;
+    const colorInt = theme.colorSaturation ?? 1.18;
+    const opacity = theme.opacity ?? 0.88;
+    const fogDensity = theme.fogDensity ?? 0.42;
+    const coreGradient = theme.coreGradient ?? 0.78;
+    const paletteMode: ColorPaletteMode = theme.colorPalette ?? 'cosmic';
+    const noPastel = paletteMode === 'oklch' || paletteMode === 'stellar' ? 0.0 : 1.0;
     const breathAmp = theme.breathingAmplitude;
     const lodDebug = theme.lodDebug ? 1.0 : 0.0;
     const injectPulse = theme.injectPulse ?? 0.0;
@@ -534,17 +619,30 @@ export class WebGL2RendererBackend implements IRendererBackend {
       filters.focusNodeIndex !== null ||
       Boolean(filters.roiMode) ||
       Boolean(filters.radarMode) ||
+      (filters.relationFilter !== undefined && filters.relationFilter !== 'all') ||
       (filters.pathNodeIndices !== undefined && filters.pathNodeIndices.length >= 2);
+    const edgeDensity = filters.edgeBudget ?? 1.0;
     const edgeBudget = hasPriorityOverlay
       ? ds.buffers.edgeCount
-      : Math.max(0, Math.floor(ds.buffers.edgeCount * (filters.edgeBudget ?? 0.72)));
+      : Math.max(0, Math.floor(ds.buffers.edgeCount * edgeDensity));
     this.lastVisibleEdges = edgeBudget;
 
+    if (this.hdrSupported && !this.hdrReady && this.pixelWidth > 0 && this.pixelHeight > 0) {
+      this.ensureHdrTarget(this.pixelWidth, this.pixelHeight);
+    }
+    const useHdrPass = this.hdrReady && this.progTone !== null;
+    if (useHdrPass) {
+      this.ensureHdrTarget(this.pixelWidth, this.pixelHeight);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.hdrFbo);
+    } else {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    gl.viewport(0, 0, this.pixelWidth, this.pixelHeight);
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     let drawCalls = 0;
 
-    // 1. Fibras Bézier instanciadas
+    // 1. Fibras Bézier instanciadas como cintas de alta resolución (16 segmentos + cobertura analítica)
     if (edgeBudget > 0 && this.progEdge) {
       gl.disable(gl.DEPTH_TEST);
       gl.depthMask(false);
@@ -558,6 +656,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       gl.useProgram(this.progEdge);
       gl.uniformMatrix4fv(this.uEdge.uViewProj!, false, this.viewProjMat);
       gl.uniform3fv(this.uEdge.uCamPos!, this.camPosScratch);
+      gl.uniform2f(this.uEdge.uViewportSize!, Math.max(1, this.pixelWidth), Math.max(1, this.pixelHeight));
       gl.uniform1f(this.uEdge.uTime!, timeSec);
       gl.uniform1f(this.uEdge.uBreathAmp!, breathAmp);
       gl.uniform1f(this.uEdge.uCurvature!, theme.edgeCurvature);
@@ -568,12 +667,20 @@ export class WebGL2RendererBackend implements IRendererBackend {
       gl.uniform1f(this.uEdge.uPulses!, pulses);
       gl.uniform1f(this.uEdge.uFogDensity!, fogDensity);
       gl.uniform1f(this.uEdge.uAdditiveMode!, additive);
+      gl.uniform1f(this.uEdge.uEdgeWidth!, theme.edgeWidth ?? 0.95);
+      gl.uniform1f(this.uEdge.uEdgeHierarchy!, theme.edgeHierarchy ?? 0.72);
+      gl.uniform1f(this.uEdge.uEdgeColorVar!, theme.edgeColorVar ?? 0.45);
+      gl.uniform1f(this.uEdge.uEdgeDensity!, edgeDensity);
+      gl.uniform1f(this.uEdge.uHdrMode!, useHdrPass ? 1.0 : 0.0);
+      gl.uniform1f(this.uEdge.uCoreGradient!, coreGradient);
+      gl.uniform1f(this.uEdge.uNoPastel!, noPastel);
       gl.uniform1i(this.uEdge.uLensMode!, lensMode);
       gl.uniform3fv(this.uEdge.uClusterColor!, this.clusterColorUniform);
+      gl.uniform3fv(this.uEdge.uClusterCentroid!, this.clusterCentroidUniform);
       gl.uniform1fv(this.uEdge.uClusterVisible!, this.clusterVisibleUniform);
 
       gl.bindVertexArray(this.vaoEdge);
-      gl.drawArraysInstanced(gl.LINE_STRIP, 0, EDGE_BEZIER_VERTS, edgeBudget);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, EDGE_BEZIER_VERTS, edgeBudget);
       drawCalls++;
     }
 
@@ -582,7 +689,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       gl.disable(gl.DEPTH_TEST);
       gl.depthMask(false);
       gl.enable(gl.BLEND);
-      if (sphereStyle === 1) {
+      if (sphereStyle === 1 || sphereStyle === 6) {
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
       } else {
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -600,6 +707,8 @@ export class WebGL2RendererBackend implements IRendererBackend {
       gl.uniform1f(this.uPts.uGlobalSize!, nodeSizeScale);
       gl.uniform1f(this.uPts.uHubScale!, hubScale);
       gl.uniform1f(this.uPts.uFogDensity!, fogDensity);
+      gl.uniform1f(this.uPts.uCoreGradient!, coreGradient);
+      gl.uniform1f(this.uPts.uNoPastel!, noPastel);
       gl.uniform1i(this.uPts.uSphereStyle!, sphereStyle);
       gl.uniform1i(this.uPts.uLensMode!, lensMode);
       gl.uniform1f(this.uPts.uIdleBright!, idleBright);
@@ -607,6 +716,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       gl.uniform1f(this.uPts.uOpacity!, opacity);
       gl.uniform1f(this.uPts.uLodDebug!, lodDebug);
       gl.uniform3fv(this.uPts.uClusterColor!, this.clusterColorUniform);
+      gl.uniform3fv(this.uPts.uClusterCentroid!, this.clusterCentroidUniform);
       gl.uniform1fv(this.uPts.uClusterVisible!, this.clusterVisibleUniform);
 
       gl.bindVertexArray(this.vaoPts);
@@ -614,16 +724,22 @@ export class WebGL2RendererBackend implements IRendererBackend {
       drawCalls++;
     }
 
-    // 3. Hubs instanciados (Quads con depthWrite para Vidrio / Anillo / Mate)
+    // 3. Hubs instanciados ordenados back-to-front (painter's order sin depthMask -> cero mordidas ni Z-fighting)
     if (
       this.hubIndices.length > 0 &&
       this.progHub &&
-      (sphereStyle === 0 || sphereStyle === 3 || sphereStyle === 4)
+      (sphereStyle === 0 || sphereStyle === 3 || sphereStyle === 4 || sphereStyle === 5 || sphereStyle === 6)
     ) {
-      gl.enable(gl.DEPTH_TEST);
-      gl.depthMask(true);
+      this.sortAndUploadHubsBackToFront(gl);
+
+      gl.disable(gl.DEPTH_TEST);
+      gl.depthMask(false);
       gl.enable(gl.BLEND);
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      if (sphereStyle === 6) {
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+      } else {
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      }
 
       gl.useProgram(this.progHub);
       gl.activeTexture(gl.TEXTURE0);
@@ -649,8 +765,6 @@ export class WebGL2RendererBackend implements IRendererBackend {
 
       gl.bindVertexArray(this.vaoHub);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.hubIndices.length);
-      gl.depthMask(false);
-      gl.disable(gl.DEPTH_TEST);
       drawCalls++;
     }
 
@@ -680,8 +794,99 @@ export class WebGL2RendererBackend implements IRendererBackend {
       drawCalls++;
     }
 
+    // 5. Pase HDR Tone Mapping (compresión suave de núcleos de convergencia preservando color y nitidez)
+    if (useHdrPass && this.progTone && this.hdrTex) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, this.pixelWidth, this.pixelHeight);
+      gl.disable(gl.DEPTH_TEST);
+      gl.depthMask(false);
+      gl.disable(gl.BLEND);
+
+      gl.useProgram(this.progTone);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.hdrTex);
+      gl.uniform1i(this.uTone.uHdrTex!, 0);
+      gl.uniform1f(this.uTone.uCoreSoften!, theme.hdrCoreSoften ?? 1.05);
+      gl.uniform1f(this.uTone.uHdrGain!, 1.38);
+      gl.uniform1f(this.uTone.uNoPastel!, noPastel);
+
+      gl.bindVertexArray(this.vaoTone);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      drawCalls++;
+    }
+
     gl.bindVertexArray(null);
     this.lastDrawCalls = drawCalls;
+  }
+
+  /**
+   * Ordena los hubs por profundidad en espacio de vista (más lejano primero -> más cercano al final)
+   * usando insertion sort in-place Zero-GC (O(H) cuando la cámara rota suavemente) para eliminar
+   * 100% de las mordidas circulares de Z-buffer y el parpadeo entre anillos translúcidos.
+   */
+  private sortAndUploadHubsBackToFront(gl: WebGL2RenderingContext): void {
+    const H = this.hubIndices.length;
+    if (H === 0) return;
+
+    const m = this.viewMat;
+    const m2 = m[2]!;
+    const m6 = m[6]!;
+    const m10 = m[10]!;
+    const m14 = m[14]!;
+    const pos = this.hubPosArr;
+    const depth = this.hubSortDepth;
+    const order = this.hubSortOrder;
+
+    for (let h = 0; h < H; h++) {
+      const h3 = h * 3;
+      // viewPos.z es negativo frente a la cámara: más negativo = más lejano
+      depth[h] = m2 * pos[h3]! + m6 * pos[h3 + 1]! + m10 * pos[h3 + 2]! + m14;
+    }
+
+    for (let i = 1; i < H; i++) {
+      const keyIdx = order[i]!;
+      const keyDepth = depth[keyIdx]!;
+      let j = i - 1;
+      while (j >= 0 && depth[order[j]!]! > keyDepth) {
+        order[j + 1] = order[j]!;
+        j--;
+      }
+      order[j + 1] = keyIdx;
+    }
+
+    const sPos = this.hubSortedPosArr;
+    const sMeta = this.hubSortedMetaArr;
+    const sState = this.hubSortedStateArr;
+    const meta = this.hubMetaArr;
+    const state = this.hubStateArr;
+
+    for (let outIdx = 0; outIdx < H; outIdx++) {
+      const src = order[outIdx]!;
+      const src3 = src * 3;
+      const dst3 = outIdx * 3;
+      sPos[dst3] = pos[src3]!;
+      sPos[dst3 + 1] = pos[src3 + 1]!;
+      sPos[dst3 + 2] = pos[src3 + 2]!;
+
+      const src4 = src * 4;
+      const dst4 = outIdx * 4;
+      sMeta[dst4] = meta[src4]!;
+      sMeta[dst4 + 1] = meta[src4 + 1]!;
+      sMeta[dst4 + 2] = meta[src4 + 2]!;
+      sMeta[dst4 + 3] = meta[src4 + 3]!;
+
+      sState[dst4] = state[src4]!;
+      sState[dst4 + 1] = state[src4 + 1]!;
+      sState[dst4 + 2] = state[src4 + 2]!;
+      sState[dst4 + 3] = state[src4 + 3]!;
+    }
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufHubPos);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, sPos);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufHubMeta);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, sMeta);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufHubState);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, sState);
   }
 
   public dispose(): void {
@@ -716,11 +921,16 @@ export class WebGL2RendererBackend implements IRendererBackend {
       if (this.vaoPts) gl.deleteVertexArray(this.vaoPts);
       if (this.vaoHub) gl.deleteVertexArray(this.vaoHub);
       if (this.vaoWire) gl.deleteVertexArray(this.vaoWire);
+      if (this.vaoTone) gl.deleteVertexArray(this.vaoTone);
+      if (this.hdrFbo) gl.deleteFramebuffer(this.hdrFbo);
+      if (this.hdrTex) gl.deleteTexture(this.hdrTex);
+      if (this.hdrDepth) gl.deleteRenderbuffer(this.hdrDepth);
       if (this.matcapTex) gl.deleteTexture(this.matcapTex);
       if (this.progEdge) gl.deleteProgram(this.progEdge);
       if (this.progPts) gl.deleteProgram(this.progPts);
       if (this.progHub) gl.deleteProgram(this.progHub);
       if (this.progWire) gl.deleteProgram(this.progWire);
+      if (this.progTone) gl.deleteProgram(this.progTone);
     }
 
     this.gl = null;
@@ -728,30 +938,62 @@ export class WebGL2RendererBackend implements IRendererBackend {
     this.dataset = null;
   }
 
-  private populateClusterUniforms(ds: GraphDataset, filters: GraphFilterState): void {
+  private populateClusterUniforms(
+    ds: GraphDataset,
+    filters: GraphFilterState,
+    theme: GraphThemeConfig,
+  ): void {
     this.clusterColorUniform.fill(0.45);
     this.clusterVisibleUniform.fill(1.0);
+    this.clusterCentroidUniform.fill(0.0);
 
     const b = ds.buffers;
-    const copyLen = Math.min(16 * 3, b.clusterColorsRgb.length);
-    for (let i = 0; i < copyLen; i++) {
-      this.clusterColorUniform[i] = b.clusterColorsRgb[i]!;
+    const paletteMode: ColorPaletteMode = theme.colorPalette ?? 'cosmic';
+    const overrideHex =
+      paletteMode === 'cosmic'
+        ? COSMIC_PALETTE_HEX
+        : paletteMode === 'metallic'
+          ? METALLIC_PALETTE_HEX
+          : paletteMode === 'stellar'
+            ? STELLAR_PALETTE_HEX
+            : null;
+
+    const copyCentroids = Math.min(16 * 3, b.clusterCentroids.length);
+    for (let i = 0; i < copyCentroids; i++) {
+      this.clusterCentroidUniform[i] = b.clusterCentroids[i]!;
     }
 
-    // Slot 15 (Futuros [[?]]) si el dataset tiene menos de 16 clusters
-    if (b.clusterColorsRgb.length < 16 * 3) {
-      this.clusterColorUniform[15 * 3] = 0.56;
-      this.clusterColorUniform[15 * 3 + 1] = 0.78;
-      this.clusterColorUniform[15 * 3 + 2] = 0.96;
+    if (overrideHex) {
+      for (let k = 0; k < 15; k++) {
+        const rgb = hexToRgbNormalized(overrideHex[k % overrideHex.length]!);
+        this.clusterColorUniform[k * 3] = rgb[0];
+        this.clusterColorUniform[k * 3 + 1] = rgb[1];
+        this.clusterColorUniform[k * 3 + 2] = rgb[2];
+      }
+      this.clusterColorUniform[15 * 3] = paletteMode === 'metallic' ? 0.62 : paletteMode === 'stellar' ? 0.56 : 0.42;
+      this.clusterColorUniform[15 * 3 + 1] = paletteMode === 'metallic' ? 0.72 : paletteMode === 'stellar' ? 0.78 : 0.68;
+      this.clusterColorUniform[15 * 3 + 2] = paletteMode === 'metallic' ? 0.84 : paletteMode === 'stellar' ? 0.98 : 0.88;
+    } else {
+      const copyLen = Math.min(16 * 3, b.clusterColorsRgb.length);
+      for (let i = 0; i < copyLen; i++) {
+        this.clusterColorUniform[i] = b.clusterColorsRgb[i]!;
+      }
+      if (b.clusterColorsRgb.length < 16 * 3) {
+        this.clusterColorUniform[15 * 3] = 0.56;
+        this.clusterColorUniform[15 * 3 + 1] = 0.78;
+        this.clusterColorUniform[15 * 3 + 2] = 0.96;
+      }
     }
 
     const enabledSet = filters.enabledClusterIds ? new Set(filters.enabledClusterIds) : null;
     for (let k = 0; k < ds.clusters.length && k < 16; k++) {
       const c = ds.clusters[k];
       if (!c) continue;
-      this.clusterColorUniform[k * 3] = c.colorRgb[0];
-      this.clusterColorUniform[k * 3 + 1] = c.colorRgb[1];
-      this.clusterColorUniform[k * 3 + 2] = c.colorRgb[2];
+      if (!overrideHex) {
+        this.clusterColorUniform[k * 3] = c.colorRgb[0];
+        this.clusterColorUniform[k * 3 + 1] = c.colorRgb[1];
+        this.clusterColorUniform[k * 3 + 2] = c.colorRgb[2];
+      }
       const isEnabled =
         c.enabled !== false && (enabledSet === null || enabledSet.has(c.id));
       this.clusterVisibleUniform[k] = isEnabled ? 1.0 : 0.0;
@@ -776,16 +1018,30 @@ export class WebGL2RendererBackend implements IRendererBackend {
     this.progPts = this.createProgram(gl, POINTS_VERTEX_SHADER, POINTS_FRAGMENT_SHADER, 'Points');
     this.progHub = this.createProgram(gl, HUB_VERTEX_SHADER, HUB_FRAGMENT_SHADER, 'Hubs');
     this.progWire = this.createProgram(gl, WIRE_VERTEX_SHADER, WIRE_FRAGMENT_SHADER, 'Wire');
+    this.progTone = this.createProgram(gl, TONEMAP_VERTEX_SHADER, TONEMAP_FRAGMENT_SHADER, 'ToneMap');
+
+    // Habilitar framebuffer HDR RGBA16F si la GPU/WebView lo soporta (fallback limpio si no)
+    const extFloat = gl.getExtension('EXT_color_buffer_float');
+    const extHalf = gl.getExtension('EXT_color_buffer_half_float');
+    this.hdrSupported = Boolean(extFloat || extHalf);
+    this.hdrReady = false;
+    this.hdrFbo = null;
+    this.hdrTex = null;
+    this.hdrDepth = null;
+    this.vaoTone = gl.createVertexArray();
 
     this.uEdge = this.lookupUniforms(gl, this.progEdge, [
-      'uViewProj', 'uCamPos', 'uTime', 'uBreathAmp', 'uCurvature', 'uMinWeight',
+      'uViewProj', 'uCamPos', 'uViewportSize', 'uTime', 'uBreathAmp', 'uCurvature', 'uMinWeight',
       'uIdleBright', 'uColorInt', 'uOpacity', 'uPulses', 'uFogDensity', 'uAdditiveMode',
-      'uLensMode', 'uClusterColor', 'uClusterVisible',
+      'uEdgeWidth', 'uEdgeHierarchy', 'uEdgeColorVar', 'uEdgeDensity', 'uHdrMode',
+      'uCoreGradient', 'uNoPastel',
+      'uLensMode', 'uClusterColor', 'uClusterCentroid', 'uClusterVisible',
     ]);
+    this.uTone = this.lookupUniforms(gl, this.progTone, ['uHdrTex', 'uCoreSoften', 'uHdrGain', 'uNoPastel']);
     this.uPts = this.lookupUniforms(gl, this.progPts, [
       'uViewProj', 'uCamPos', 'uTime', 'uBreathAmp', 'uViewportH', 'uGlobalSize',
-      'uHubScale', 'uFogDensity', 'uSphereStyle', 'uLensMode', 'uMatCap',
-      'uIdleBright', 'uColorInt', 'uOpacity', 'uLodDebug', 'uClusterColor', 'uClusterVisible',
+      'uHubScale', 'uFogDensity', 'uCoreGradient', 'uNoPastel', 'uSphereStyle', 'uLensMode', 'uMatCap',
+      'uIdleBright', 'uColorInt', 'uOpacity', 'uLodDebug', 'uClusterColor', 'uClusterCentroid', 'uClusterVisible',
     ]);
     this.uHub = this.lookupUniforms(gl, this.progHub, [
       'uView', 'uProj', 'uCamPos', 'uTime', 'uBreathAmp', 'uGlobalSize',

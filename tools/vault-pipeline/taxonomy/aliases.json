@@ -33,9 +33,18 @@
     { "canonical": "Anki", "entity_type": "herramienta", "domain": "educacion_estudio", "aliases": ["anki", "flashcards"] },
     { "canonical": "Linux", "entity_type": "plataforma", "domain": "ingenieria_software", "aliases": ["linux", "ubuntu", "wsl", "bash"] },
     { "canonical": "Cursor", "entity_type": "herramienta", "domain": "ia_modelos", "aliases": ["cursor", "vs code", "vscode"] },
-    { "canonical": "Ollama", "entity_type": "herramienta", "domain": "ia_modelos", "aliases": ["ollama", "llama", "huggingface"] },
+    { "canonical": "Ollama", "entity_type": "herramienta", "domain": "ia_modelos", "aliases": ["ollama", "llama 3", "llama2", "meta llama", "huggingface"] },
     { "canonical": "Midjourney", "entity_type": "modelo_ia", "domain": "diseno_creatividad", "aliases": ["midjourney", "stable diffusion", "dall-e"] },
-    { "canonical": "Stripe", "entity_type": "plataforma", "domain": "negocios_finanzas", "aliases": ["stripe", "paypal", "mercado pago"] }
+    { "canonical": "Stripe", "entity_type": "plataforma", "domain": "negocios_finanzas", "aliases": ["stripe", "paypal", "mercado pago"] },
+    { "canonical": "Friedrich Nietzsche", "entity_type": "persona", "domain": "educacion_estudio", "aliases": ["nietzsche", "zaratustra", "zarathustra"] },
+    { "canonical": "Albert Camus", "entity_type": "persona", "domain": "educacion_estudio", "aliases": ["camus", "sisifo", "el extranjero"] },
+    { "canonical": "Jorge Luis Borges", "entity_type": "persona", "domain": "escritura_comunicacion", "aliases": ["borges", "el aleph"] },
+    { "canonical": "Fiódor Dostoyevski", "entity_type": "persona", "domain": "escritura_comunicacion", "aliases": ["dostoyevski", "dostoievski", "dostoevsky"] },
+    { "canonical": "Carl Jung", "entity_type": "persona", "domain": "neurociencia_cognicion", "aliases": ["carl jung", "junguiano", "arquetipos jung"] },
+    { "canonical": "Franz Kafka", "entity_type": "persona", "domain": "escritura_comunicacion", "aliases": ["kafka", "kafkiano"] },
+    { "canonical": "Arthur Schopenhauer", "entity_type": "persona", "domain": "educacion_estudio", "aliases": ["schopenhauer"] },
+    { "canonical": "Immanuel Kant", "entity_type": "persona", "domain": "educacion_estudio", "aliases": ["immanuel kant", "kantiano", "imperativo categorico"] },
+    { "canonical": "Julio Cortázar", "entity_type": "persona", "domain": "escritura_comunicacion", "aliases": ["cortazar", "rayuela"] }
   ],
   "concepts": [
     { "canonical": "IA Generativa", "domain": "ia_modelos", "aliases": ["ia generativa", "genai", "llm", "llms", "modelos de lenguaje", "prompt engineering", "prompting"] },
@@ -64,6 +73,14 @@
     { "canonical": "Privacidad y Seguridad de Datos", "domain": "ingenieria_software", "aliases": ["privacidad", "seguridad", "oauth", "cifrado", "sha256", "pii", "tokens"] },
     { "canonical": "Hardware y Dispositivos", "domain": "ingenieria_software", "aliases": ["hardware", "magsafe", "bateria", "ssd", "gpu", "cpu", "audifonos", "microfono", "laptop"] },
     { "canonical": "Gastronomía y Cocina", "domain": "vida_practica", "aliases": ["receta", "recetas", "cocina", "ingredientes", "desayuno", "comida", "cafe"] },
-    { "canonical": "Viajes y Movilidad", "domain": "vida_practica", "aliases": ["viaje", "viajes", "vuelo", "hotel", "itinerario", "emigrar", "visa", "pasaporte", "auto", "coche"] }
+    { "canonical": "Viajes y Movilidad", "domain": "vida_practica", "aliases": ["viaje", "viajes", "vuelo", "hotel", "itinerario", "emigrar", "visa", "pasaporte", "auto", "coche"] },
+    { "canonical": "Amor y Vínculos", "domain": "escritura_comunicacion", "aliases": ["amor", "amar", "ausencia", "carino", "enamorar", "desamor", "beso", "abrazo", "te amo", "vinculo", "corazon"] },
+    { "canonical": "Memoria y Nostalgia", "domain": "neurociencia_cognicion", "aliases": ["recuerdo", "recuerdos", "nostalgia", "olvido", "olvidar", "pasado", "memorias", "evocar", "melancolia"] },
+    { "canonical": "Identidad y Existencia", "domain": "educacion_estudio", "aliases": ["existencia", "existir", "identidad", "esencia", "ser humano", "sentido de la vida", "vacio", "alma", "conciencia"] },
+    { "canonical": "Tiempo y Finitud", "domain": "educacion_estudio", "aliases": ["muerte", "morir", "finitud", "eternidad", "efimero", "destino", "paso del tiempo", "mortal"] },
+    { "canonical": "Sueños y Vigilia", "domain": "neurociencia_cognicion", "aliases": ["suenos", "despertar", "pesadilla", "onirico", "vigilia", "madrugada"] },
+    { "canonical": "Escritura y Simbolismo", "domain": "escritura_comunicacion", "aliases": ["palabras", "letras", "verso", "versos", "poema", "poesia", "metafora", "escribir", "tinta", "papel"] },
+    { "canonical": "Soledad y Silencio", "domain": "neurociencia_cognicion", "aliases": ["soledad", "silencio", "aislamiento", "solitario", "vacio interior", "ausente"] },
+    { "canonical": "Deseo y Voluntad", "domain": "educacion_estudio", "aliases": ["deseo", "voluntad", "esperanza", "miedo", "temor", "libertad", "decision", "anhelo"] }
   ]
 }

@@ -1,4 +1,12 @@
-import type { FocusMode, LensMode, SphereStyle } from '@core-graph';
+import type {
+  ColorPaletteMode,
+  EdgeRelationTypeValue,
+  FocusMode,
+  LensMode,
+  NoteClassType,
+  SphereStyle,
+  TagNodeMode,
+} from '@core-graph';
 import { Plugin, type WorkspaceLeaf } from 'obsidian';
 import { ConnectomeGraphView, VIEW_TYPE_CONNECTOME } from './view';
 
@@ -15,6 +23,12 @@ export interface ConnectomePluginSettings {
   opacity: number;
   useAdditiveBlending: boolean;
   edgeCurvature: number;
+  edgeWidth: number;
+  edgeHierarchy: number;
+  edgeColorVar: number;
+  hdrCoreSoften: number;
+  colorPalette: ColorPaletteMode;
+  coreGradient: number;
   fogDensity: number;
   edgeBudget: number;
   minEdgeWeight: number;
@@ -26,6 +40,10 @@ export interface ConnectomePluginSettings {
   focusHops: 1 | 2;
   syncActiveNote: boolean;
   hideSources: boolean;
+  tagNodeMode: TagNodeMode;
+  tagEdgeWeight: number;
+  hiddenClasses: NoteClassType[];
+  relationFilter: EdgeRelationTypeValue | 'all';
   // Motor topológico v5
   ka: number;
   kr: number;
@@ -35,19 +53,25 @@ export interface ConnectomePluginSettings {
 }
 
 export const DEFAULT_CONNECTOME_SETTINGS: ConnectomePluginSettings = {
-  sphereStyle: 0,
+  sphereStyle: 1,
   nodeSizeScale: 1.0,
   hubScale: 1.0,
   showLabels: true,
   lodDebug: false,
-  restBrightness: 0.33,
-  colorSaturation: 1.35,
-  opacity: 0.86,
-  useAdditiveBlending: false,
-  edgeCurvature: 0.68,
-  fogDensity: 0.32,
-  edgeBudget: 0.72,
-  minEdgeWeight: 0.12,
+  restBrightness: 0.38,
+  colorSaturation: 1.18,
+  opacity: 0.88,
+  useAdditiveBlending: true,
+  edgeCurvature: 1.05,
+  edgeWidth: 0.72,
+  edgeHierarchy: 0.72,
+  edgeColorVar: 0.55,
+  hdrCoreSoften: 1.05,
+  colorPalette: 'cosmic',
+  coreGradient: 0.78,
+  fogDensity: 0.42,
+  edgeBudget: 0.90,
+  minEdgeWeight: 0.28,
   breathingEnabled: true,
   showSynapticPulses: true,
   lensMode: 'topics',
@@ -55,11 +79,15 @@ export const DEFAULT_CONNECTOME_SETTINGS: ConnectomePluginSettings = {
   focusHops: 1,
   syncActiveNote: true,
   hideSources: false,
-  ka: 1.0,
-  kr: 22.0,
-  gamma1: 0.75,
-  thetaCold: 0.75,
-  ktax: 0.0,
+  tagNodeMode: 'classic',
+  tagEdgeWeight: 0.65,
+  hiddenClasses: [],
+  relationFilter: 'all',
+  ka: 0.62,
+  kr: 28.0,
+  gamma1: 1.05,
+  thetaCold: 0.80,
+  ktax: 0.008,
 };
 
 export default class ConnectomeGraphPlugin extends Plugin {

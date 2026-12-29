@@ -123,6 +123,7 @@ export function computeHierarchicalEdgeBundling(
   centroidsL0: Float32Array,
   vaultCenter: Vec3Tuple,
   outControlPoints: Float32Array,
+  isGalactic = false,
 ): void {
   const [vcX, vcY, vcZ] = vaultCenter;
 
@@ -155,49 +156,90 @@ export function computeHierarchicalEdgeBundling(
     const c0u = u < clusterL0.length ? clusterL0[u]! : 0;
     const c0v = v < clusterL0.length ? clusterL0[v]! : 0;
 
+    const dx = bx - ax;
+    const dy = by - ay;
+    const dz = bz - az;
+    const edgeLen = Math.hypot(dx, dy, dz) + 1e-4;
+
+    // Vector tangencial ortogonal al segmento para dar arqueo orgánico fluido (sin radios rectos rígidos)
+    const rx = mx - vcX;
+    const ry = my - vcY;
+    const rz = mz - vcZ;
+    let tx = dy * rz - dz * ry;
+    let ty = dz * rx - dx * rz;
+    let tz = dx * ry - dy * rx;
+    const tLen = Math.hypot(tx, ty, tz);
+    if (tLen > 1e-3) {
+      tx /= tLen;
+      ty /= tLen;
+      tz /= tLen;
+    } else {
+      tx = 0;
+      ty = 1;
+      tz = 0;
+    }
+    const rLen = Math.hypot(rx, ry, rz) + 1e-4;
+    const rnx = rx / rLen;
+    const rny = ry / rLen;
+    const rnz = rz / rLen;
+
     if (c0u === c0v && c0u * 3 + 2 < centroidsL0.length) {
-      // Intrazona fuerte: corta y tensa
-      const beta = 0.15 * (1.0 - w);
+      // Intrazona orgánica: atracción suave al centroide L0 + arqueo tangencial proporcional al largo
+      const beta = 0.24 + 0.20 * (1.0 - w);
       const invB = 1.0 - beta;
-      outControlPoints[e3] = mx * invB + centroidsL0[c0u * 3]! * beta;
-      outControlPoints[e3 + 1] = my * invB + centroidsL0[c0u * 3 + 1]! * beta;
-      outControlPoints[e3 + 2] = mz * invB + centroidsL0[c0u * 3 + 2]! * beta;
+      const sign = ((c0u + (u & 3)) & 1) === 0 ? 1.0 : -1.0;
+      const bow = Math.min(18.0, edgeLen * 0.16) * sign;
+      outControlPoints[e3] = mx * invB + centroidsL0[c0u * 3]! * beta + tx * bow;
+      outControlPoints[e3 + 1] = my * invB + centroidsL0[c0u * 3 + 1]! * beta + ty * bow;
+      outControlPoints[e3 + 2] = mz * invB + centroidsL0[c0u * 3 + 2]! * beta + tz * bow;
     } else if (
       c1u === c1v &&
       c0u * 3 + 2 < centroidsL0.length &&
       c0v * 3 + 2 < centroidsL0.length
     ) {
-      // Inter-subzona dentro del mismo macro-campo
-      const beta = 0.45;
+      // Inter-subzona dentro del mismo macro-campo: haz fluido por sub-centroides + ligera curva exterior
+      const beta = 0.54;
       const invB = 1.0 - beta;
       const cx = (centroidsL0[c0u * 3]! + centroidsL0[c0v * 3]!) * 0.5;
       const cy = (centroidsL0[c0u * 3 + 1]! + centroidsL0[c0v * 3 + 1]!) * 0.5;
       const cz = (centroidsL0[c0u * 3 + 2]! + centroidsL0[c0v * 3 + 2]!) * 0.5;
-      outControlPoints[e3] = mx * invB + cx * beta;
-      outControlPoints[e3 + 1] = my * invB + cy * beta;
-      outControlPoints[e3 + 2] = mz * invB + cz * beta;
+      const bow = Math.min(22.0, edgeLen * 0.14);
+      outControlPoints[e3] = mx * invB + cx * beta + (rnx * 0.55 + tx * 0.45) * bow;
+      outControlPoints[e3 + 1] = my * invB + cy * beta + (rny * 0.55 + ty * 0.45) * bow;
+      outControlPoints[e3 + 2] = mz * invB + cz * beta + (rnz * 0.55 + tz * 0.45) * bow;
     } else if (
       c1u * 3 + 2 < centroidsL1.length &&
       c1v * 3 + 2 < centroidsL1.length
     ) {
-      // Tracto inter-campo: agrupado hacia centroides L1 + arqueo radial exterior
-      const beta = 0.62;
+      // Tracto inter-campo: agrupado en haces L1 + arqueo espacial amplio que rodea el espacio negativo
+      const beta = 0.68;
       const invB = 1.0 - beta;
       const cx = (centroidsL1[c1u * 3]! + centroidsL1[c1v * 3]!) * 0.5;
       const cy = (centroidsL1[c1u * 3 + 1]! + centroidsL1[c1v * 3 + 1]!) * 0.5;
       const cz = (centroidsL1[c1u * 3 + 2]! + centroidsL1[c1v * 3 + 2]!) * 0.5;
-      const rx = mx - vcX;
-      const ry = my - vcY;
-      const rz = mz - vcZ;
-      const rLen = Math.hypot(rx, ry, rz) + 1e-4;
-      const hVoid = 18.0 * (1.0 - w * 0.5);
-      outControlPoints[e3] = mx * invB + cx * beta + (rx / rLen) * hVoid;
-      outControlPoints[e3 + 1] = my * invB + cy * beta + (ry / rLen) * hVoid;
-      outControlPoints[e3 + 2] = mz * invB + cz * beta + (rz / rLen) * hVoid;
+      if (isGalactic) {
+        // En modo galáctico: curvar tractos a lo largo del giro espiral en el plano XY (corrientes de marea)
+        const rXy = Math.hypot(rx, ry) + 1e-4;
+        const swirlX = -ry / rXy;
+        const swirlY = rx / rXy;
+        const swirl = Math.min(44.0, 10.0 + edgeLen * 0.24);
+        const outPush = Math.min(24.0, 8.0 + edgeLen * 0.10);
+        outControlPoints[e3] = mx * invB + cx * beta + swirlX * swirl + (rx / rXy) * outPush;
+        outControlPoints[e3 + 1] = my * invB + cy * beta + swirlY * swirl + (ry / rXy) * outPush;
+        outControlPoints[e3 + 2] = mz * invB + cz * beta + rnz * 6.0;
+      } else {
+        const hVoid = Math.min(36.0, 14.0 + edgeLen * 0.18 * (1.0 - w * 0.35));
+        const tangSign = ((c1u + c1v) & 1) === 0 ? 1.0 : -1.0;
+        const tBow = Math.min(16.0, edgeLen * 0.10) * tangSign;
+        outControlPoints[e3] = mx * invB + cx * beta + rnx * hVoid + tx * tBow;
+        outControlPoints[e3 + 1] = my * invB + cy * beta + rny * hVoid + ty * tBow;
+        outControlPoints[e3 + 2] = mz * invB + cz * beta + rnz * hVoid + tz * tBow;
+      }
     } else {
-      outControlPoints[e3] = mx;
-      outControlPoints[e3 + 1] = my;
-      outControlPoints[e3 + 2] = mz;
+      const bow = Math.min(18.0, edgeLen * 0.15);
+      outControlPoints[e3] = mx + tx * bow;
+      outControlPoints[e3 + 1] = my + ty * bow;
+      outControlPoints[e3 + 2] = mz + tz * bow;
     }
   }
 }

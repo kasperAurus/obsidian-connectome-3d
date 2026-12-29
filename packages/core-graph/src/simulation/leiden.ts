@@ -314,33 +314,224 @@ export function runHierarchicalLeiden(
     origTwoM,
   );
   const useL0Fallback = l1Agg.count < 2 && k0 >= 2;
-  const rawCount = useL0Fallback ? k0 : l1Agg.count;
+  let curCount = useL0Fallback ? k0 : l1Agg.count;
   const rawL1 = new Uint32Array(realCount);
-  const counts = new Uint32Array(rawCount);
 
   for (let i = 0; i < realCount; i++) {
-    const c = useL0Fallback
+    rawL1[i] = useL0Fallback
       ? l0.communities[i]!
       : l1Agg.communities[l0.communities[i]!]!;
-    rawL1[i] = c;
-    counts[c] = counts[c]! + 1;
   }
 
-  // Compactar micro-comunidades al máximo soportado por los uniformes GPU (slot 15 reservado para [[?]])
-  const order = Array.from({ length: rawCount }, (_, idx) => idx).sort(
-    (a, b) => counts[b]! - counts[a]!,
-  );
-  const maxMacro = Math.max(1, Math.min(maxMacroClusters, order.length));
-  const remap = new Int32Array(rawCount);
+  // Fase 4: Desdoblamiento recursivo sensible al límite de resolución (Fortunato-Barthélemy).
+  // Si un macro-campo absorbe > 13% del grafo y contiene sub-comunidades con modularidad interna real
+  // (Q_sub >= 0.14 y masa sustancial), se desdobla limpiamente en campos centrales legítimos.
+  const targetMacro = Math.min(maxMacroClusters, Math.max(6, Math.min(13, Math.round(Math.sqrt(realCount) * 0.24))));
+  const minSubSize = Math.max(18, Math.floor(realCount * 0.024));
+  const oversizeThreshold = Math.max(minSubSize * 2 + 8, Math.floor(realCount * 0.13));
+  const indivisible = new Set<number>();
+
+  const countActiveSubstantial = (labels: Uint32Array, numC: number): { sizes: Uint32Array; substantial: number } => {
+    const sizes = new Uint32Array(numC);
+    for (let i = 0; i < realCount; i++) sizes[labels[i]!] = sizes[labels[i]!]! + 1;
+    let substantial = 0;
+    for (let c = 0; c < numC; c++) {
+      if (sizes[c]! >= minSubSize) substantial++;
+    }
+    return { sizes, substantial };
+  };
+
+  for (let round = 0; round < 16; round++) {
+    const { sizes, substantial } = countActiveSubstantial(rawL1, curCount);
+    if (substantial >= targetMacro) break;
+
+    let bigC = -1;
+    let bigSize = 0;
+    for (let c = 0; c < curCount; c++) {
+      const sz = sizes[c]!;
+      if (sz >= oversizeThreshold && sz > bigSize && !indivisible.has(c)) {
+        bigSize = sz;
+        bigC = c;
+      }
+    }
+    if (bigC < 0) break;
+
+    // Construir subgrafo CSR estrictamente inducido sobre los nodos de `bigC`
+    const members = new Int32Array(bigSize);
+    const localMap = new Int32Array(realCount);
+    localMap.fill(-1);
+    let mIdx = 0;
+    for (let i = 0; i < realCount; i++) {
+      if (rawL1[i] === bigC) {
+        localMap[i] = mIdx;
+        members[mIdx++] = i;
+      }
+    }
+
+    const subDeg = new Uint32Array(bigSize);
+    for (let lu = 0; lu < bigSize; lu++) {
+      const u = members[lu]!;
+      const s = realAdjOffsets[u]!;
+      const e = realAdjOffsets[u + 1]!;
+      let d = 0;
+      for (let k = s; k < e; k++) {
+        if (localMap[realAdjNeighbors[k]!]! >= 0) d++;
+      }
+      subDeg[lu] = d;
+    }
+
+    const subOff = new Uint32Array(bigSize + 1);
+    for (let lu = 0; lu < bigSize; lu++) subOff[lu + 1] = subOff[lu]! + subDeg[lu]!;
+    const totalSubHalf = subOff[bigSize]!;
+    if (totalSubHalf < bigSize) {
+      indivisible.add(bigC);
+      continue;
+    }
+
+    const subNei = new Uint32Array(totalSubHalf);
+    const subW = new Float32Array(totalSubHalf);
+    const subCur = new Uint32Array(subOff.subarray(0, bigSize));
+    for (let lu = 0; lu < bigSize; lu++) {
+      const u = members[lu]!;
+      const s = realAdjOffsets[u]!;
+      const e = realAdjOffsets[u + 1]!;
+      for (let k = s; k < e; k++) {
+        const lv = localMap[realAdjNeighbors[k]!]!;
+        if (lv >= 0) {
+          const p = subCur[lu]!;
+          subCur[lu] = p + 1;
+          subNei[p] = lv;
+          subW[p] = realAdjWeights[k]!;
+        }
+      }
+    }
+
+    const gammaSub = Math.max(1.25, gamma1 * 1.35);
+    const subRes = runLeidenSingleLevel(bigSize, subOff, subNei, subW, gammaSub, rng);
+    if (subRes.count < 2 || subRes.modularityQ < 0.14) {
+      indivisible.add(bigC);
+      continue;
+    }
+
+    const subSizes = new Uint32Array(subRes.count);
+    for (let lu = 0; lu < bigSize; lu++) {
+      subSizes[subRes.communities[lu]!] = subSizes[subRes.communities[lu]!]! + 1;
+    }
+
+    const subOrder = Array.from({ length: subRes.count }, (_, idx) => idx).sort(
+      (a, b) => subSizes[b]! - subSizes[a]!,
+    );
+    const maxNewParts = Math.min(3, Math.max(2, targetMacro - substantial + 1));
+    const keptSubs: number[] = [];
+    for (let j = 0; j < subOrder.length && keptSubs.length < maxNewParts; j++) {
+      const sc = subOrder[j]!;
+      if (subSizes[sc]! >= minSubSize) keptSubs.push(sc);
+    }
+
+    if (keptSubs.length < 2) {
+      indivisible.add(bigC);
+      continue;
+    }
+
+    // Asignar sub-comunidades principales a IDs globales (reutilizando `bigC` para la mayor)
+    const subToGlobal = new Int32Array(subRes.count);
+    subToGlobal.fill(-1);
+    subToGlobal[keptSubs[0]!] = bigC;
+    for (let j = 1; j < keptSubs.length; j++) {
+      subToGlobal[keptSubs[j]!] = curCount++;
+    }
+
+    // Absorber micro-subcomunidades residuales de `bigC` en su sub-comunidad hermana más conectada
+    const subToKeptW = new Float32Array(keptSubs.length);
+    for (let j = 0; j < subOrder.length; j++) {
+      const sc = subOrder[j]!;
+      if (subToGlobal[sc]! >= 0) continue;
+      subToKeptW.fill(0);
+      for (let lu = 0; lu < bigSize; lu++) {
+        if (subRes.communities[lu] !== sc) continue;
+        const s = subOff[lu]!;
+        const e = subOff[lu + 1]!;
+        for (let k = s; k < e; k++) {
+          const nbSc = subRes.communities[subNei[k]!]!;
+          const g = subToGlobal[nbSc]!;
+          if (g >= 0) {
+            const slot = g === bigC ? 0 : keptSubs.findIndex((ks) => subToGlobal[ks] === g);
+            if (slot >= 0) subToKeptW[slot] = subToKeptW[slot]! + subW[k]!;
+          }
+        }
+      }
+      let bestSlot = 0;
+      let bestW = -1;
+      for (let slot = 0; slot < keptSubs.length; slot++) {
+        if (subToKeptW[slot]! > bestW) {
+          bestW = subToKeptW[slot]!;
+          bestSlot = slot;
+        }
+      }
+      subToGlobal[sc] = subToGlobal[keptSubs[bestSlot]!]!;
+    }
+
+    for (let lu = 0; lu < bigSize; lu++) {
+      rawL1[members[lu]!] = subToGlobal[subRes.communities[lu]!]!;
+    }
+  }
+
+  // Fase 5: Absorción de micro-esquirlas (< 1.2% del grafo) en su campo vecino más conectado
+  // y compactación al máximo soportado por GPU (slot 15 reservado para [[?]])
+  const counts = new Uint32Array(curCount);
+  for (let i = 0; i < realCount; i++) {
+    counts[rawL1[i]!] = counts[rawL1[i]!]! + 1;
+  }
+
+  const minMacroSize = Math.max(12, Math.floor(realCount * 0.012));
+  const order = Array.from({ length: curCount }, (_, idx) => idx)
+    .filter((idx) => counts[idx]! > 0)
+    .sort((a, b) => counts[b]! - counts[a]!);
+
+  const keptMacro: number[] = [];
+  for (let i = 0; i < order.length && keptMacro.length < maxMacroClusters; i++) {
+    const c = order[i]!;
+    if (counts[c]! >= minMacroSize || keptMacro.length < 2) {
+      keptMacro.push(c);
+    }
+  }
+  const maxMacro = Math.max(1, keptMacro.length);
+  const remap = new Int32Array(curCount);
   remap.fill(-1);
   for (let k = 0; k < maxMacro; k++) {
-    remap[order[k]!] = k;
+    remap[keptMacro[k]!] = k;
+  }
+
+  // Para comunidades absorbidas, encontrar el campo destino con mayor afinidad de aristas
+  const affW = new Float32Array(maxMacro);
+  for (let i = 0; i < order.length; i++) {
+    const c = order[i]!;
+    if (remap[c]! >= 0) continue;
+    affW.fill(0);
+    for (let u = 0; u < realCount; u++) {
+      if (rawL1[u] !== c) continue;
+      const s = realAdjOffsets[u]!;
+      const e = realAdjOffsets[u + 1]!;
+      for (let k = s; k < e; k++) {
+        const nbM = remap[rawL1[realAdjNeighbors[k]!]!]!;
+        if (nbM >= 0) affW[nbM] = affW[nbM]! + realAdjWeights[k]!;
+      }
+    }
+    let bestM = maxMacro - 1;
+    let bestW = -1;
+    for (let m = 0; m < maxMacro; m++) {
+      if (affW[m]! > bestW) {
+        bestW = affW[m]!;
+        bestM = m;
+      }
+    }
+    remap[c] = bestM;
   }
 
   const finalL1 = new Uint32Array(realCount);
   for (let i = 0; i < realCount; i++) {
     const mapped = remap[rawL1[i]!]!;
-    finalL1[i] = mapped >= 0 ? mapped : maxMacro - 1;
+    finalL1[i] = mapped >= 0 ? mapped : 0;
   }
 
   // Modularidad Q exacta sobre finalL1

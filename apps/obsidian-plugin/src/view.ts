@@ -1,20 +1,24 @@
 import {
   BarnesHutWorkerDriver,
   ConnectomeEngine,
+  EdgeRelationType,
   FallbackMainThreadDriver,
   NodeFlag,
   getNodeConnections,
   renderMatCapPreview,
   searchNodes,
   type AuditReport,
+  type EdgeRelationTypeValue,
   type FocusMode,
   type GraphDataset,
   type GraphNode,
   type ISimulationDriver,
   type LensMode,
+  type NoteClassType,
   type RoiBridgeDiagnostic,
   type SimulationState,
   type SphereStyle,
+  type TagNodeMode,
   type TopologySimConfig,
 } from '@core-graph';
 import { ItemView, Menu, Scope, type TAbstractFile, type TFile, type WorkspaceLeaf } from 'obsidian';
@@ -28,7 +32,31 @@ import type { ConnectomePluginSettings } from './main';
 import { buildIncrementalVaultUpdate, buildVaultGraphDataset } from './vault-graph';
 
 export const VIEW_TYPE_CONNECTOME = 'connectome-3d-graph-view';
-const PLUGIN_VERSION = 'v0.3.1';
+const PLUGIN_VERSION = 'v0.4.0-proto';
+
+const CLASS_CHIPS_META: ReadonlyArray<{ id: NoteClassType; label: string; color: string }> = [
+  { id: 'source_chat', label: 'Chats', color: '#60a5fa' },
+  { id: 'personal_note', label: 'Escritos', color: '#e879f9' },
+  { id: 'concept', label: 'Conceptos', color: '#34d399' },
+  { id: 'moc', label: 'MOCs', color: '#facc15' },
+  { id: 'synthesis', label: 'Síntesis', color: '#fb923c' },
+  { id: 'entity', label: 'Entidades', color: '#38bdf8' },
+  { id: 'project', label: 'Proyectos', color: '#a78bfa' },
+  { id: 'tag', label: '#Tags', color: '#2dd4bf' },
+  { id: 'future_concept', label: 'Futuros', color: '#94a3b8' },
+];
+
+const RELATION_CHIPS_META: ReadonlyArray<{ id: EdgeRelationTypeValue; label: string; color: string }> = [
+  { id: EdgeRelationType.CONTINUES, label: 'continues', color: '#22d3ee' },
+  { id: EdgeRelationType.CONCEPTS, label: 'concepts', color: '#34d399' },
+  { id: EdgeRelationType.SOURCES, label: 'sources', color: '#fbbf24' },
+  { id: EdgeRelationType.RELATED, label: 'related', color: '#a78bfa' },
+  { id: EdgeRelationType.PARENT, label: 'parent', color: '#60a5fa' },
+  { id: EdgeRelationType.TAG, label: '#tag', color: '#2dd4bf' },
+  { id: EdgeRelationType.ENTITIES, label: 'entities', color: '#f472b6' },
+  { id: EdgeRelationType.PROJECT, label: 'project', color: '#fb923c' },
+  { id: EdgeRelationType.CONTRADICTS, label: 'contradicts', color: '#fb7185' },
+];
 
 type DrawerTabId = 'lentes' | 'motor' | 'esferas' | 'red';
 
@@ -43,6 +71,8 @@ const SPHERE_STYLES: ReadonlyArray<{
   { id: 2, short: 'Blanco', name: 'Punto blanco', iconBg: '#ffffff' },
   { id: 3, short: 'Anillo', name: 'Anillo de cristal', iconBg: 'transparent' },
   { id: 4, short: 'Mate', name: 'Esfera mate', iconBg: '#38bdf8' },
+  { id: 5, short: 'Agujero', name: 'Agujero Negro', iconBg: 'radial-gradient(circle, #000000 52%, #D91E36 78%, transparent 100%)' },
+  { id: 6, short: 'Estelar', name: 'Estelar Galáctico', iconBg: 'radial-gradient(circle, #fffbeb 0%, #f5b041 42%, #2563eb 78%, transparent 100%)' },
 ];
 
 const LENS_ORDER: readonly LensMode[] = ['topics', 'recency', 'bridges', 'density'];
@@ -100,12 +130,17 @@ export class ConnectomeGraphView extends ItemView {
   private focusSegButtons = new Map<FocusMode, HTMLButtonElement>();
   private sphereSegButtons = new Map<SphereStyle, HTMLButtonElement>();
   private blendSegButtons = new Map<'chromatic' | 'additive', HTMLButtonElement>();
+  private tagModeSegButtons = new Map<TagNodeMode, HTMLButtonElement>();
 
   private tglRadarEl: HTMLButtonElement | null = null;
   private tglRoiEl: HTMLButtonElement | null = null;
 
   private roiDiagEl: HTMLElement | null = null;
   private chipsEl: HTMLElement | null = null;
+  private classChipsEl: HTMLElement | null = null;
+  private relationChipsEl: HTMLElement | null = null;
+  private hiddenClasses = new Set<NoteClassType>();
+  private relationFilter: EdgeRelationTypeValue | 'all' = 'all';
   private matcapCanvasEl: HTMLCanvasElement | null = null;
 
   private trailBarEl: HTMLElement | null = null;
@@ -213,7 +248,13 @@ export class ConnectomeGraphView extends ItemView {
       }
       this.engine.startLoop();
 
-      const ds = buildVaultGraphDataset(this.app, { hideSources: settings.hideSources });
+      const ds = buildVaultGraphDataset(this.app, {
+        hideSources: settings.hideSources,
+        tagNodeMode: settings.tagNodeMode,
+        tagEdgeWeight: settings.tagEdgeWeight,
+      });
+      this.hiddenClasses = new Set(settings.hiddenClasses ?? []);
+      this.relationFilter = settings.relationFilter ?? 'all';
       this.dataset = ds;
       if (this.nodeCountEl) this.nodeCountEl.textContent = `${ds.nodes.length}n`;
 
@@ -228,8 +269,14 @@ export class ConnectomeGraphView extends ItemView {
       }
 
       // Subir dataset al renderer inmediatamente para garantizar visualización en el 1er frame
+      this.engine.updateFilters({
+        hiddenClasses: Array.from(this.hiddenClasses),
+        relationFilter: this.relationFilter,
+      });
       this.engine.setDataset(ds);
       this.renderClusterChips();
+      this.renderClassChips();
+      this.renderRelationChips();
       this.updateLegendBar();
 
       // Conectar motor topológico (Web Worker inline con fallback automático si Electron/CSP lo bloquea)
@@ -272,6 +319,7 @@ export class ConnectomeGraphView extends ItemView {
       ka: settings.ka,
       kr: settings.kr,
       gamma1: settings.gamma1,
+      thetaHot: settings.thetaCold,
       thetaCold: settings.thetaCold,
       ktax: settings.ktax,
     };
@@ -447,12 +495,18 @@ export class ConnectomeGraphView extends ItemView {
 
   private runIncrementalVaultSync(): void {
     if (!this.dataset || !this.engine) return;
-    const hideSources = this.host.getSettings().hideSources;
-    const diff = buildIncrementalVaultUpdate(this.app, this.dataset, { hideSources });
+    const s = this.host.getSettings();
+    const diff = buildIncrementalVaultUpdate(this.app, this.dataset, {
+      hideSources: s.hideSources,
+      tagNodeMode: s.tagNodeMode,
+      tagEdgeWeight: s.tagEdgeWeight,
+    });
     if (!diff.hasStructuralChanges) return;
 
     this.dataset = diff.dataset;
     this.engine.getRenderer()?.uploadDataset(diff.dataset);
+    this.renderClassChips();
+    this.renderRelationChips();
     this.engine.updateTheme({ injectPulse: 1.0 });
 
     if (this.driver?.updateIncremental) {
@@ -700,6 +754,79 @@ export class ConnectomeGraphView extends ItemView {
     }
     const closeBtn = bar.createEl('button', { cls: 'c3d-icon-close', text: '×' });
     this.registerDomEvent(closeBtn, 'click', () => this.clearPath());
+  }
+
+  private applyClassAndRelationFilters(): void {
+    const hiddenArr = Array.from(this.hiddenClasses);
+    this.engine?.updateFilters({
+      hiddenClasses: hiddenArr,
+      relationFilter: this.relationFilter,
+    });
+    this.queueSaveSettings({
+      hiddenClasses: hiddenArr,
+      relationFilter: this.relationFilter,
+    });
+    this.renderClassChips();
+    this.renderRelationChips();
+    this.updateLegendBar();
+  }
+
+  private renderClassChips(): void {
+    const box = this.classChipsEl;
+    if (!box) return;
+    box.empty();
+    if (!this.dataset) return;
+    const counts = new Map<NoteClassType, number>();
+    for (let i = 0; i < this.dataset.nodes.length; i++) {
+      const cls: NoteClassType = this.dataset.nodes[i]?.noteClass ?? 'other';
+      counts.set(cls, (counts.get(cls) ?? 0) + 1);
+    }
+    for (let k = 0; k < CLASS_CHIPS_META.length; k++) {
+      const item = CLASS_CHIPS_META[k]!;
+      const cnt = counts.get(item.id) ?? 0;
+      if (cnt === 0) continue;
+      const isOff = this.hiddenClasses.has(item.id);
+      const btn = box.createEl('button', { cls: 'c3d-chip' + (isOff ? ' is-off' : '') });
+      const dot = btn.createSpan({ cls: 'c3d-dot' });
+      dot.style.background = item.color;
+      btn.createSpan({ text: item.label });
+      btn.createSpan({ cls: 'c3d-cnt', text: String(cnt) });
+      this.registerDomEvent(btn, 'click', () => {
+        if (this.hiddenClasses.has(item.id)) this.hiddenClasses.delete(item.id);
+        else this.hiddenClasses.add(item.id);
+        this.applyClassAndRelationFilters();
+      });
+    }
+  }
+
+  private renderRelationChips(): void {
+    const box = this.relationChipsEl;
+    if (!box) return;
+    box.empty();
+    if (!this.dataset) return;
+    const relArr = this.dataset.buffers.edgeRelationType;
+    const counts = new Map<number, number>();
+    for (let e = 0; e < relArr.length; e++) {
+      const r = relArr[e]!;
+      counts.set(r, (counts.get(r) ?? 0) + 1);
+    }
+    for (let k = 0; k < RELATION_CHIPS_META.length; k++) {
+      const item = RELATION_CHIPS_META[k]!;
+      const cnt = counts.get(item.id) ?? 0;
+      if (cnt === 0) continue;
+      const isSel = this.relationFilter === item.id;
+      const btn = box.createEl('button', {
+        cls: 'c3d-chip' + (isSel ? ' is-roi' : this.relationFilter !== 'all' ? ' is-off' : ''),
+      });
+      const dot = btn.createSpan({ cls: 'c3d-dot' });
+      dot.style.background = item.color;
+      btn.createSpan({ text: item.label });
+      btn.createSpan({ cls: 'c3d-cnt', text: String(cnt) });
+      this.registerDomEvent(btn, 'click', () => {
+        this.relationFilter = this.relationFilter === item.id ? 'all' : item.id;
+        this.applyClassAndRelationFilters();
+      });
+    }
   }
 
   private updateLegendBar(): void {
@@ -1270,23 +1397,104 @@ export class ConnectomeGraphView extends ItemView {
       this.showToast(next ? 'Sincronización con nota activa: ON' : 'Sincronización con nota activa: OFF');
     });
 
-    addToggle(focusToggles, 'Ocultar 90_Fuentes/ (solo destilado)', settings.hideSources, true, (btn) => {
-      const next = !this.host.getSettings().hideSources;
-      btn.toggleClass('is-active', next);
-      this.queueSaveSettings({ hideSources: next });
-      const ds = buildVaultGraphDataset(this.app, { hideSources: next });
+    const reloadVaultGraph = (toastMsg?: string): void => {
+      const s = this.host.getSettings();
+      const ds = buildVaultGraphDataset(this.app, {
+        hideSources: s.hideSources,
+        tagNodeMode: s.tagNodeMode,
+        tagEdgeWeight: s.tagEdgeWeight,
+      });
       this.dataset = ds;
       this.clearPath();
       this.selectedIdx = null;
       this.nodeCardEl?.removeClass('is-open');
       this.engine?.setDataset(ds);
       this.renderClusterChips();
+      this.renderClassChips();
+      this.renderRelationChips();
       this.renderBreadcrumbs();
       this.updateLegendBar();
-      this.showToast(next ? `Solo conocimiento destilado (${ds.nodes.length}n)` : `Bóveda completa con fuentes (${ds.nodes.length}n)`);
+      if (toastMsg) this.showToast(`${toastMsg} (${ds.nodes.length}n)`);
+    };
+
+    addToggle(focusToggles, 'Ocultar 90_Fuentes/ (solo destilado)', settings.hideSources, true, (btn) => {
+      const next = !this.host.getSettings().hideSources;
+      btn.toggleClass('is-active', next);
+      this.queueSaveSettings({ hideSources: next });
+      reloadVaultGraph(next ? 'Solo conocimiento destilado' : 'Bóveda completa con fuentes');
     });
 
     this.roiDiagEl = blkFocus.createDiv({ cls: 'c3d-diag-box' });
+
+    // Colecciones / Clases ontológicas
+    const blkClasses = paneLentes.createDiv({ cls: 'c3d-section' });
+    const clsHead = blkClasses.createDiv({ cls: 'c3d-sec-title' });
+    clsHead.createSpan({ text: 'Colecciones / Clases' });
+    const allClsBtn = clsHead.createEl('button', { cls: 'c3d-link-btn', text: 'Todas' });
+    this.registerDomEvent(allClsBtn, 'click', () => {
+      this.hiddenClasses.clear();
+      this.applyClassAndRelationFilters();
+    });
+    const presetGrid = blkClasses.createDiv({ cls: 'c3d-seg-3 c3d-mb-sm' });
+    const presets: ReadonlyArray<{ id: 'all' | 'distilled' | 'writings'; label: string }> = [
+      { id: 'all', label: 'Todo' },
+      { id: 'distilled', label: 'Destilado+' },
+      { id: 'writings', label: 'Escritos+' },
+    ];
+    for (const pr of presets) {
+      const pb = presetGrid.createEl('button', { cls: 'c3d-seg-btn', text: pr.label });
+      this.registerDomEvent(pb, 'click', () => {
+        this.hiddenClasses.clear();
+        if (pr.id === 'distilled') {
+          this.hiddenClasses.add('source_chat');
+        } else if (pr.id === 'writings') {
+          this.hiddenClasses.add('source_chat');
+          this.hiddenClasses.add('synthesis');
+          this.hiddenClasses.add('project');
+        }
+        this.applyClassAndRelationFilters();
+      });
+    }
+    this.classChipsEl = blkClasses.createDiv({ cls: 'c3d-chips' });
+
+    // Relaciones tipadas 3D
+    const blkRels = paneLentes.createDiv({ cls: 'c3d-section' });
+    const relHead = blkRels.createDiv({ cls: 'c3d-sec-title' });
+    relHead.createSpan({ text: 'Relaciones tipadas 3D' });
+    const allRelBtn = relHead.createEl('button', { cls: 'c3d-link-btn', text: 'Todas' });
+    this.registerDomEvent(allRelBtn, 'click', () => {
+      this.relationFilter = 'all';
+      this.applyClassAndRelationFilters();
+    });
+    this.relationChipsEl = blkRels.createDiv({ cls: 'c3d-chips' });
+
+    // #Tags como nodos (Obsidian clásico / selectivo / OFF)
+    const blkTags = paneLentes.createDiv({ cls: 'c3d-section' });
+    blkTags.createDiv({ cls: 'c3d-sec-title', text: '#Tags como nodos (Obsidian)' });
+    const tagGrid = blkTags.createDiv({ cls: 'c3d-seg-3 c3d-mb-sm' });
+    const tagModes: ReadonlyArray<{ id: TagNodeMode; label: string }> = [
+      { id: 'off', label: 'OFF' },
+      { id: 'classic', label: 'Clásico' },
+      { id: 'selective', label: 'Selectivo' },
+    ];
+    for (const tm of tagModes) {
+      const tb = tagGrid.createEl('button', {
+        cls: 'c3d-seg-btn' + (settings.tagNodeMode === tm.id ? ' is-active' : ''),
+        text: tm.label,
+      });
+      this.tagModeSegButtons.set(tm.id, tb);
+      this.registerDomEvent(tb, 'click', () => {
+        this.tagModeSegButtons.forEach((b, k) => b.toggleClass('is-active', k === tm.id));
+        this.queueSaveSettings({ tagNodeMode: tm.id });
+        reloadVaultGraph(`#Tags: ${tm.label}`);
+      });
+    }
+    addSlider(blkTags, 'Peso enlace #tag', 0.10, 0.90, 0.02, settings.tagEdgeWeight, (v) => v.toFixed(2), (tagEdgeWeight) => {
+      this.queueSaveSettings({ tagEdgeWeight });
+      if (this.host.getSettings().tagNodeMode !== 'off') {
+        reloadVaultGraph();
+      }
+    });
 
     const blkClusters = paneLentes.createDiv({ cls: 'c3d-section' });
     const clHead = blkClusters.createDiv({ cls: 'c3d-sec-title' });
@@ -1316,18 +1524,7 @@ export class ConnectomeGraphView extends ItemView {
       this.showToast('Re-simulando topología desde caos inicial');
     });
     const reloadBtn = actGrid1.createEl('button', { cls: 'c3d-btn c3d-btn-primary', text: 'Recargar bóveda' });
-    this.registerDomEvent(reloadBtn, 'click', () => {
-      const ds = buildVaultGraphDataset(this.app, { hideSources: this.host.getSettings().hideSources });
-      this.dataset = ds;
-      this.clearPath();
-      this.selectedIdx = null;
-      this.nodeCardEl?.removeClass('is-open');
-      this.engine?.setDataset(ds);
-      this.renderClusterChips();
-      this.renderBreadcrumbs();
-      this.updateLegendBar();
-      this.showToast(`Bóveda recargada: ${ds.nodes.length} notas`);
-    });
+    this.registerDomEvent(reloadBtn, 'click', () => reloadVaultGraph('Bóveda recargada'));
 
     const actGrid2 = blkSimActions.createDiv({ cls: 'c3d-seg-2' });
     const relaxBtn = actGrid2.createEl('button', { cls: 'c3d-btn', text: 'Relajar +' });

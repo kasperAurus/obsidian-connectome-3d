@@ -293,7 +293,7 @@ export function buildCsrAndMasses(
     }
   }
 
-  // Masa gravitatoria logarítmica unificada con el radio visual
+  // Masa gravitatoria logarítmica unificada con el radio visual multi-escala
   const masses = new Float32Array(nodeCount);
   const radii = new Float32Array(nodeCount);
   for (let i = 0; i < nodeCount; i++) {
@@ -304,7 +304,7 @@ export function buildCsrAndMasses(
       ? 1.0
       : 1.0 + params.lambdaDegree * Math.log1p(k) + params.lambdaInfo * info;
     masses[i] = mass;
-    radii[i] = isFut ? 1.05 : 0.52 + mass * 0.42;
+    radii[i] = isFut ? 1.02 : Math.min(5.2, 0.46 + Math.pow(Math.max(0, mass - 0.6), 1.08) * 0.43);
   }
 
   return {
@@ -394,52 +394,161 @@ const DOMAIN_PRETTY_LABELS: Record<string, string> = {
   referencia_general: 'Referencia',
 };
 
+const SUBTAG_PRETTY_LABELS: Record<string, string> = {
+  'sub/nutricion_macros': 'Nutrición y Macros',
+  'sub/nutricion_ejercicio': 'Nutrición y Entreno',
+  'sub/hipertrofia_fuerza': 'Hipertrofia y Fuerza',
+  'sub/suplementacion_bio': 'Suplementación',
+  'sub/dermatologia_cuidado': 'Cuidado y Piel',
+  'sub/oftalmologia_vision': 'Salud Visual',
+  'sub/sueno_descanso': 'Sueño y Ritmos',
+  'sub/clinica_sintomas': 'Clínica y Salud',
+  'sub/credito_banca': 'Crédito y Banca',
+  'sub/salario_carrera': 'Salario y Carrera',
+  'sub/cripto_defi': 'Cripto y DeFi',
+  'sub/finanzas_inversion': 'Inversión y Finanzas',
+  'sub/impuestos_legal': 'Impuestos y Legal',
+  'sub/estrategia_producto': 'Estrategia',
+  'sub/ventas_marketing': 'Ventas y Marketing',
+  'sub/vinculos_emociones': 'Amor y Vínculos',
+  'sub/ausencia_duelo': 'Ausencia y Duelo',
+  'sub/memoria_tiempo': 'Memoria y Tiempo',
+  'sub/existencialismo': 'Existencialismo',
+  'sub/literatura_poesia': 'Poesía y Lírica',
+  'sub/identidad_proposito': 'Identidad',
+  'sub/suenos_inconsciente': 'Sueños y Mente',
+  'sub/psicologia_habitos': 'Psicología y Hábitos',
+  'sub/filosofia_etica': 'Filosofía y Ética',
+  'sub/idiomas_comunicacion': 'Idiomas y Estilo',
+  'sub/investigacion_academica': 'Investigación',
+  'sub/ecosistema_apple': 'Ecosistema Apple',
+  'sub/hardware_tecnologia': 'Hardware',
+  'sub/arquitectura_web': 'Arquitectura Web',
+  'sub/python_datos': 'Python y Datos',
+  'sub/grafos_shaders_3d': 'Grafos 3D y GPU',
+  'sub/prompts_agentes': 'Agentes y Prompts',
+  'sub/modelos_llm': 'Modelos LLM',
+  'sub/pkm_obsidian': 'Obsidian y PKM',
+  'sub/seguridad_privacidad': 'Seguridad Digital',
+  'sub/ux_ui_visual': 'Diseño UX-UI',
+  'sub/fotografia_camaras': 'Foto y Video',
+  'sub/audio_video_3d': 'Audiovisual 3D',
+  'sub/automoviles_4x4': 'Automóviles 4×4',
+  'sub/viajes_movilidad': 'Viajes y Migración',
+  'sub/hogar_cocina': 'Cocina y Hogar',
+  'sub/entretenimiento_cultura': 'Cultura',
+  'sub/videojuegos_cultura': 'Videojuegos',
+  'sub/musica_sonido': 'Música y Sonido',
+};
+
+function prettifySubTag(raw: string): string {
+  const norm = raw.startsWith('#') ? raw.slice(1).toLowerCase() : raw.toLowerCase();
+  if (SUBTAG_PRETTY_LABELS[norm]) return SUBTAG_PRETTY_LABELS[norm]!;
+  return norm
+    .replace(/^sub\//, '')
+    .split(/[_-]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ')
+    .slice(0, 20);
+}
+
 /**
- * Deriva una etiqueta legible para una comunidad emergente de Leiden (`L1..Lk`)
- * a partir del dominio o hub dominante real de sus miembros (sin alterar la topología).
+ * Deriva una etiqueta legible y única para una comunidad emergente de Leiden (`L1..Lk`)
+ * priorizando el sub-área temática (`sub/*`), Sub-MOC/concepto dominante y dominio real,
+ * garantizando que dos campos distintos nunca repitan el mismo nombre.
  */
 export function deriveSemanticClusterLabel(
-  nodes: ReadonlyArray<{ domain?: string; label: string; degree: number }>,
+  nodes: ReadonlyArray<{ domain?: string; label: string; degree: number; noteClass?: string; tags?: string[] }>,
   clusterIds: Uint32Array,
   clusterIdx: number,
+  usedNames?: Set<string>,
 ): string {
+  const subCounts = new Map<string, number>();
   const domCounts = new Map<string, number>();
-  let topHubLabel = '';
-  let topHubDeg = -1;
+  const anchorCandidates: Array<{ name: string; score: number }> = [];
   let total = 0;
 
   for (let i = 0; i < nodes.length; i++) {
     if (clusterIds[i] !== clusterIdx) continue;
     const n = nodes[i]!;
     total++;
+
+    if (Array.isArray(n.tags)) {
+      for (let t = 0; t < n.tags.length; t++) {
+        const raw = String(n.tags[t] ?? '').trim().toLowerCase();
+        const clean = raw.startsWith('#') ? raw.slice(1) : raw;
+        if (clean.startsWith('sub/')) {
+          subCounts.set(clean, (subCounts.get(clean) ?? 0) + 1);
+        }
+      }
+    }
+
     const dom = n.domain?.trim();
-    if (dom && dom !== 'Raíz' && dom !== 'Futuros [[?]]' && dom !== 'referencia_general') {
+    if (dom && dom !== 'Raíz' && dom !== 'Tag' && dom !== 'Futuros' && dom !== 'Futuros [[?]]' && dom !== 'referencia_general') {
       domCounts.set(dom, (domCounts.get(dom) ?? 0) + 1);
     }
-    if (n.degree > topHubDeg && !n.label.startsWith('chat_')) {
-      topHubDeg = n.degree;
-      topHubLabel = n.label;
+
+    const cls = n.noteClass;
+    if (cls === 'moc' || cls === 'concept' || cls === 'project' || cls === 'entity') {
+      const clean = n.label
+        .replace(/^(MOC\s*[-·]\s*|Proyecto\s*[-·]\s*|Síntesis\s*[-·]\s*)/i, '')
+        .trim();
+      if (clean && !clean.toLowerCase().startsWith('referencia')) {
+        const clsWeight = cls === 'moc' ? 1.55 : cls === 'concept' ? 1.25 : cls === 'project' ? 1.15 : 0.9;
+        anchorCandidates.push({ name: clean.slice(0, 20), score: (n.degree + 2) * clsWeight });
+      }
     }
   }
 
-  let bestDom = '';
-  let bestDomCnt = 0;
-  domCounts.forEach((cnt, dom) => {
-    if (cnt > bestDomCnt) {
-      bestDomCnt = cnt;
-      bestDom = dom;
+  const pickUnused = (name: string): string | null => {
+    const key = name.toLowerCase();
+    if (!usedNames || !usedNames.has(key)) {
+      usedNames?.add(key);
+      return `L${clusterIdx + 1} · ${name}`;
     }
-  });
+    return null;
+  };
 
-  if (bestDom && bestDomCnt >= Math.max(2, total * 0.22)) {
-    const pretty =
-      DOMAIN_PRETTY_LABELS[bestDom] ??
-      bestDom.replace(/^\d+[-_]/, '').replace(/[_-]+/g, ' ').slice(0, 18);
+  // 1. Sub-área `sub/*` dominante (refleja la especificidad semántica cuando un dominio se desdobla en varios campos)
+  const rankedSubs = Array.from(subCounts.entries()).sort((a, b) => b[1] - a[1]);
+  for (let i = 0; i < Math.min(3, rankedSubs.length); i++) {
+    const [subTag, cnt] = rankedSubs[i]!;
+    if (cnt >= Math.max(3, total * 0.16)) {
+      const pretty = prettifySubTag(subTag);
+      const res = pickUnused(pretty);
+      if (res) return res;
+    }
+  }
+
+  // 2. Ancla ontológica dominante (Sub-MOC / Concepto / Proyecto más conectado dentro del campo)
+  anchorCandidates.sort((a, b) => b.score - a.score);
+  for (let i = 0; i < Math.min(4, anchorCandidates.length); i++) {
+    const res = pickUnused(anchorCandidates[i]!.name);
+    if (res) return res;
+  }
+
+  // 3. Dominio dominante (si aún no fue usado por otro campo)
+  const rankedDoms = Array.from(domCounts.entries()).sort((a, b) => b[1] - a[1]);
+  for (let i = 0; i < Math.min(2, rankedDoms.length); i++) {
+    const [dom, cnt] = rankedDoms[i]!;
+    if (cnt >= Math.max(2, total * 0.20)) {
+      const pretty =
+        DOMAIN_PRETTY_LABELS[dom] ??
+        dom.replace(/^\d+[-_]/, '').replace(/[_-]+/g, ' ').slice(0, 18);
+      const res = pickUnused(pretty);
+      if (res) return res;
+    }
+  }
+
+  // 4. Fallback compuesto si ya existía el nombre base
+  if (rankedSubs.length > 0) {
+    return `L${clusterIdx + 1} · ${prettifySubTag(rankedSubs[0]![0])}`;
+  }
+  if (rankedDoms.length > 0) {
+    const dom = rankedDoms[0]![0];
+    const pretty = DOMAIN_PRETTY_LABELS[dom] ?? dom.slice(0, 18);
     return `L${clusterIdx + 1} · ${pretty}`;
-  }
-  if (topHubLabel) {
-    const clean = topHubLabel.replace(/^(MOC - |Proyecto - |Síntesis - )/, '').slice(0, 18);
-    return `L${clusterIdx + 1} · ${clean}`;
   }
   return `Campo L${clusterIdx + 1}`;
 }
