@@ -14,6 +14,7 @@ import {
 import { buildMatCapAtlasCanvas } from './matcap';
 import {
   EDGE_BEZIER_VERTS,
+  EDGE_BEZIER_VERTS_MACRO,
   EDGE_FRAGMENT_SHADER,
   EDGE_VERTEX_SHADER,
   HUB_FRAGMENT_SHADER,
@@ -25,8 +26,19 @@ import {
   WIRE_FRAGMENT_SHADER,
   WIRE_VERTEX_SHADER,
 } from './shaders';
-import { getDisplayControlPoints, getDisplayPositions } from '../visual/galaxy';
+import { getDisplayControlPoints, getDisplayControlPoints2, getDisplayPositions } from '../visual/galaxy';
 import { applyVisualPalette } from '../visual/palettes';
+import { ensureDatasetCsr } from '../interaction/pathfinder';
+import {
+  computeEdgeDrawOrder,
+  copyEdgeP0P1,
+  extractFrustumPlanes,
+  fillDegreesForPriority,
+  isLeafEdge,
+  LEAF_EDGE_META_BIT,
+  MACRO_CAM_DIST,
+  visiblePriorityPrefix,
+} from './edge-priority';
 
 const LENS_INDEX: Record<LensMode, number> = {
   topics: 0,
@@ -79,6 +91,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
   private uTone: UniformMap = {};
 
   private vaoEdge: WebGLVertexArrayObject | null = null;
+  private vaoEdgeMacro: WebGLVertexArrayObject | null = null;
   private vaoPts: WebGLVertexArrayObject | null = null;
   private vaoHub: WebGLVertexArrayObject | null = null;
   private vaoWire: WebGLVertexArrayObject | null = null;
@@ -93,9 +106,11 @@ export class WebGL2RendererBackend implements IRendererBackend {
   private hdrDepth: WebGLRenderbuffer | null = null;
 
   private bufEdgeT: WebGLBuffer | null = null;
+  private bufEdgeTMacro: WebGLBuffer | null = null;
   private bufEdgeP0: WebGLBuffer | null = null;
   private bufEdgeP1: WebGLBuffer | null = null;
   private bufEdgePc: WebGLBuffer | null = null;
+  private bufEdgePc2: WebGLBuffer | null = null;
   private bufEdgeMeta: WebGLBuffer | null = null;
   private bufEdgeState: WebGLBuffer | null = null;
   private bufEdgeLens: WebGLBuffer | null = null;
@@ -119,9 +134,21 @@ export class WebGL2RendererBackend implements IRendererBackend {
   // Scratch buffers preasignados (Zero-GC en syncDynamicBuffers / renderFrame)
   private edgeP0Arr: Float32Array = new Float32Array(0);
   private edgeP1Arr: Float32Array = new Float32Array(0);
+  private edgePcArr: Float32Array = new Float32Array(0);
+  private edgePc2Arr: Float32Array = new Float32Array(0);
   private edgeMetaArr: Float32Array = new Float32Array(0);
   private edgeStateArr: Float32Array = new Float32Array(0);
   private edgeLensArr: Float32Array = new Float32Array(0);
+  private edgeDrawOrder: Uint32Array = new Uint32Array(0);
+  private edgeLeafFlags: Uint8Array = new Uint8Array(0);
+  private nodeDegrees: Uint32Array = new Uint32Array(0);
+  private lastPositionsRevision = -1;
+  private lastCamTier = -1;
+  private lastVisiblePrefix = 0;
+  private lastEdgeBudget = -1;
+  private lastThinning = -1;
+  private lastMinWeight = -1;
+  private readonly frustumPlanes = new Float32Array(24);
   private ptsMetaArr: Float32Array = new Float32Array(0);
   private ptsStateArr: Float32Array = new Float32Array(0);
   private hubPosArr: Float32Array = new Float32Array(0);
@@ -220,84 +247,20 @@ export class WebGL2RendererBackend implements IRendererBackend {
     // Preasignar arrays para GPU
     this.edgeP0Arr = new Float32Array(E * 3);
     this.edgeP1Arr = new Float32Array(E * 3);
+    this.edgePcArr = new Float32Array(E * 3);
+    this.edgePc2Arr = new Float32Array(E * 3);
     this.edgeMetaArr = new Float32Array(E * 4);
     this.edgeStateArr = new Float32Array(E * 4);
     this.edgeLensArr = new Float32Array(E * 4);
+    this.edgeLeafFlags = new Uint8Array(E);
+    this.nodeDegrees = new Uint32Array(N);
+    this.rebuildEdgeDrawOrder(dataset);
+    this.fillPermutedEdgeAttribs(dataset);
+    this.lastPositionsRevision = -1;
+    this.lastCamTier = -1;
 
-    for (let e = 0; e < E; e++) {
-      const s = b.edgeSources[e]!;
-      const t = b.edgeTargets[e]!;
-      const e4 = e * 4;
-      this.edgeMetaArr[e4] = b.edgeWeights[e]!;
-      this.edgeMetaArr[e4 + 1] = this.displayClusterId(b, s);
-      this.edgeMetaArr[e4 + 2] = this.displayClusterId(b, t);
-      this.edgeMetaArr[e4 + 3] = b.edgeKindFlags[e]!;
-
-      this.edgeStateArr[e4] = b.edgeFocusState[e * 2] ?? 1.0;
-      this.edgeStateArr[e4 + 1] = b.edgeFocusState[e * 2 + 1] ?? 0.0;
-      this.edgeStateArr[e4 + 2] = b.nodeRecency[s] ?? 0.5;
-      this.edgeStateArr[e4 + 3] = b.nodeRecency[t] ?? 0.5;
-
-      this.edgeLensArr[e4] = b.nodeBridgeScore[s] ?? 0;
-      this.edgeLensArr[e4 + 1] = b.nodeBridgeScore[t] ?? 0;
-      this.edgeLensArr[e4 + 2] = b.nodeInfoDensity[s] ?? 0.35;
-      this.edgeLensArr[e4 + 3] = b.nodeInfoDensity[t] ?? 0.35;
-    }
-
-    // VAO Fibras
-    gl.bindVertexArray(this.vaoEdge);
-
-    const ribbonVerts = new Float32Array(EDGE_BEZIER_VERTS * 2);
-    const segments = Math.max(1, (EDGE_BEZIER_VERTS / 2) - 1);
-    for (let k = 0; k <= segments; k++) {
-      const t = k / segments;
-      const off = k * 4;
-      ribbonVerts[off] = t;
-      ribbonVerts[off + 1] = -1.0;
-      ribbonVerts[off + 2] = t;
-      ribbonVerts[off + 3] = 1.0;
-    }
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgeT);
-    gl.bufferData(gl.ARRAY_BUFFER, ribbonVerts, gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    gl.vertexAttribDivisor(0, 0);
-
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgeP0);
-    gl.bufferData(gl.ARRAY_BUFFER, this.edgeP0Arr, gl.DYNAMIC_DRAW);
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
-    gl.vertexAttribDivisor(1, 1);
-
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgeP1);
-    gl.bufferData(gl.ARRAY_BUFFER, this.edgeP1Arr, gl.DYNAMIC_DRAW);
-    gl.enableVertexAttribArray(2);
-    gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 0, 0);
-    gl.vertexAttribDivisor(2, 1);
-
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgePc);
-    gl.bufferData(gl.ARRAY_BUFFER, getDisplayControlPoints(dataset), gl.DYNAMIC_DRAW);
-    gl.enableVertexAttribArray(3);
-    gl.vertexAttribPointer(3, 3, gl.FLOAT, false, 0, 0);
-    gl.vertexAttribDivisor(3, 1);
-
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgeMeta);
-    gl.bufferData(gl.ARRAY_BUFFER, this.edgeMetaArr, gl.DYNAMIC_DRAW);
-    gl.enableVertexAttribArray(4);
-    gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 0, 0);
-    gl.vertexAttribDivisor(4, 1);
-
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgeState);
-    gl.bufferData(gl.ARRAY_BUFFER, this.edgeStateArr, gl.DYNAMIC_DRAW);
-    gl.enableVertexAttribArray(5);
-    gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 0, 0);
-    gl.vertexAttribDivisor(5, 1);
-
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgeLens);
-    gl.bufferData(gl.ARRAY_BUFFER, this.edgeLensArr, gl.DYNAMIC_DRAW);
-    gl.enableVertexAttribArray(6);
-    gl.vertexAttribPointer(6, 4, gl.FLOAT, false, 0, 0);
-    gl.vertexAttribDivisor(6, 1);
+    this.bindEdgeVao(gl, this.vaoEdge, this.bufEdgeT, EDGE_BEZIER_VERTS);
+    this.bindEdgeVao(gl, this.vaoEdgeMacro, this.bufEdgeTMacro, EDGE_BEZIER_VERTS_MACRO);
 
     // VAO Nodos bulk (gl.POINTS)
     this.ptsMetaArr = new Float32Array(N * 4);
@@ -390,49 +353,58 @@ export class WebGL2RendererBackend implements IRendererBackend {
 
     const E = buffers.edgeCount;
     const pos = this.dataset ? getDisplayPositions(this.dataset) : buffers.nodePositions;
-    const eSrc = buffers.edgeSources;
-    const eDst = buffers.edgeTargets;
 
     if (this.edgeP0Arr.length !== E * 3) return;
 
-    for (let e = 0; e < E; e++) {
-      const s3 = eSrc[e]! * 3;
-      const t3 = eDst[e]! * 3;
-      const e3 = e * 3;
-      this.edgeP0Arr[e3] = pos[s3]!;
-      this.edgeP0Arr[e3 + 1] = pos[s3 + 1]!;
-      this.edgeP0Arr[e3 + 2] = pos[s3 + 2]!;
-      this.edgeP1Arr[e3] = pos[t3]!;
-      this.edgeP1Arr[e3 + 1] = pos[t3 + 1]!;
-      this.edgeP1Arr[e3 + 2] = pos[t3 + 2]!;
+    const revision = this.dataset?.positionsRevision ?? -1;
+    const positionsDirty = revision < 0 || revision !== this.lastPositionsRevision;
+
+    if (positionsDirty) {
+      copyEdgeP0P1(
+        this.edgeDrawOrder,
+        buffers.edgeSources,
+        buffers.edgeTargets,
+        pos,
+        this.edgeP0Arr,
+        this.edgeP1Arr,
+      );
+
+      for (let h = 0; h < this.hubIndices.length; h++) {
+        const idx3 = this.hubIndices[h]! * 3;
+        const h3 = h * 3;
+        this.hubPosArr[h3] = pos[idx3]!;
+        this.hubPosArr[h3 + 1] = pos[idx3 + 1]!;
+        this.hubPosArr[h3 + 2] = pos[idx3 + 2]!;
+      }
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.bufPtsPos);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, pos);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgeP0);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.edgeP0Arr);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgeP1);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.edgeP1Arr);
+
+      if (this.hubIndices.length > 0) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.bufHubPos);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.hubPosArr);
+      }
+      this.lastPositionsRevision = revision;
     }
-
-    for (let h = 0; h < this.hubIndices.length; h++) {
-      const idx3 = this.hubIndices[h]! * 3;
-      const h3 = h * 3;
-      this.hubPosArr[h3] = pos[idx3]!;
-      this.hubPosArr[h3 + 1] = pos[idx3 + 1]!;
-      this.hubPosArr[h3 + 2] = pos[idx3 + 2]!;
-    }
-
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufPtsPos);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, pos);
-
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgeP0);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.edgeP0Arr);
-
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgeP1);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.edgeP1Arr);
 
     if (buffers.edgeControlPoints.length === E * 3) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgePc);
-      const controlPoints = this.dataset ? getDisplayControlPoints(this.dataset) : buffers.edgeControlPoints;
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, controlPoints);
+      this.uploadPermutedControlPoints();
     }
+  }
 
-    if (this.hubIndices.length > 0) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.bufHubPos);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.hubPosArr);
+  public syncControlPoints(buffers: GraphSimulationBuffers): void {
+    const gl = this.gl;
+    if (!gl || this.contextLost) return;
+    const E = buffers.edgeCount;
+    if (this.edgePcArr.length !== E * 3) return;
+    if (buffers.edgeControlPoints.length === E * 3) {
+      this.uploadPermutedControlPoints();
     }
   }
 
@@ -459,10 +431,11 @@ export class WebGL2RendererBackend implements IRendererBackend {
       this.ptsStateArr[i4 + 3] = buffers.nodeInfoDensity[i]!;
     }
 
-    for (let e = 0; e < E; e++) {
+    for (let i = 0; i < E; i++) {
+      const e = this.edgeDrawOrder[i] ?? i;
       const s = buffers.edgeSources[e]!;
       const t = buffers.edgeTargets[e]!;
-      const e4 = e * 4;
+      const e4 = i * 4;
       this.edgeMetaArr[e4 + 1] = this.displayClusterId(buffers, s);
       this.edgeMetaArr[e4 + 2] = this.displayClusterId(buffers, t);
 
@@ -637,10 +610,41 @@ export class WebGL2RendererBackend implements IRendererBackend {
       Boolean(filters.radarMode) ||
       (filters.pathNodeIndices !== undefined && filters.pathNodeIndices.length >= 2);
     const edgeDensity = filters.edgeBudget ?? 0.90;
+    const camDist = Math.hypot(
+      camera.position[0] - camera.target[0],
+      camera.position[1] - camera.target[1],
+      camera.position[2] - camera.target[2],
+    );
     const edgeBudget = hasPriorityOverlay
       ? ds.buffers.edgeCount
       : Math.max(0, Math.floor(ds.buffers.edgeCount * edgeDensity));
-    this.lastVisibleEdges = edgeBudget;
+    const camTier = camDist > 420 ? 2 : camDist > MACRO_CAM_DIST ? 1 : 0;
+    const thinning = theme.edgeThinning ?? 0.70;
+    if (
+      camTier !== this.lastCamTier ||
+      edgeBudget !== this.lastEdgeBudget ||
+      thinning !== this.lastThinning ||
+      filters.minEdgeWeight !== this.lastMinWeight ||
+      this.lastVisiblePrefix <= 0
+    ) {
+      this.lastVisiblePrefix = visiblePriorityPrefix(
+        this.edgeDrawOrder,
+        edgeBudget,
+        camDist,
+        filters.minEdgeWeight,
+        thinning,
+        ds.buffers.edgeWeights,
+        this.edgeLeafFlags,
+        hasPriorityOverlay,
+      );
+      this.lastCamTier = camTier;
+      this.lastEdgeBudget = edgeBudget;
+      this.lastThinning = thinning;
+      this.lastMinWeight = filters.minEdgeWeight;
+    }
+    const edgeDrawCount = Math.min(edgeBudget, this.lastVisiblePrefix || edgeBudget);
+    this.lastVisibleEdges = edgeDrawCount;
+    extractFrustumPlanes(this.viewProjMat, this.frustumPlanes);
 
     if (this.hdrSupported && !this.hdrReady && this.pixelWidth > 0 && this.pixelHeight > 0) {
       this.ensureHdrTarget(this.pixelWidth, this.pixelHeight);
@@ -658,7 +662,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
     let drawCalls = 0;
 
     // 1. Fibras Bézier como cintas screen-space (16 segmentos, anti-aliased)
-    if (edgeBudget > 0 && this.progEdge) {
+    if (edgeDrawCount > 0 && this.progEdge) {
       gl.disable(gl.DEPTH_TEST);
       gl.depthMask(false);
       gl.enable(gl.BLEND);
@@ -689,13 +693,28 @@ export class WebGL2RendererBackend implements IRendererBackend {
       gl.uniform1f(this.uEdge.uHdrMode!, useHdrPass ? 1.0 : 0.0);
       gl.uniform1f(this.uEdge.uCoreGradient!, coreGradient);
       gl.uniform1f(this.uEdge.uNoPastel!, noPastel);
+      gl.uniform1f(this.uEdge.uUseCubic!, (theme.edgeBundling ?? 0.68) > 1e-6 ? 1.0 : 0.0);
+      gl.uniform1f(this.uEdge.uCamDist!, camDist);
+      gl.uniform1f(this.uEdge.uEdgeThinning!, theme.edgeThinning ?? 0.70);
+      gl.uniform4fv(this.uEdge.uFrustum0!, this.frustumPlanes.subarray(0, 4));
+      gl.uniform4fv(this.uEdge.uFrustum1!, this.frustumPlanes.subarray(4, 8));
+      gl.uniform4fv(this.uEdge.uFrustum2!, this.frustumPlanes.subarray(8, 12));
+      gl.uniform4fv(this.uEdge.uFrustum3!, this.frustumPlanes.subarray(12, 16));
+      gl.uniform4fv(this.uEdge.uFrustum4!, this.frustumPlanes.subarray(16, 20));
+      gl.uniform4fv(this.uEdge.uFrustum5!, this.frustumPlanes.subarray(20, 24));
       gl.uniform1i(this.uEdge.uLensMode!, lensMode);
       gl.uniform3fv(this.uEdge.uClusterColor!, this.clusterColorUniform);
       gl.uniform3fv(this.uEdge.uClusterCentroid!, this.clusterCentroidUniform);
       gl.uniform1fv(this.uEdge.uClusterVisible!, this.clusterVisibleUniform);
 
-      gl.bindVertexArray(this.vaoEdge);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, EDGE_BEZIER_VERTS, edgeBudget);
+      const macroLod = camDist > MACRO_CAM_DIST;
+      gl.bindVertexArray(macroLod ? this.vaoEdgeMacro : this.vaoEdge);
+      gl.drawArraysInstanced(
+        gl.TRIANGLE_STRIP,
+        0,
+        macroLod ? EDGE_BEZIER_VERTS_MACRO : EDGE_BEZIER_VERTS,
+        edgeDrawCount,
+      );
       drawCalls++;
     }
 
@@ -901,9 +920,11 @@ export class WebGL2RendererBackend implements IRendererBackend {
     if (gl && !this.contextLost) {
       const bufs = [
         this.bufEdgeT,
+        this.bufEdgeTMacro,
         this.bufEdgeP0,
         this.bufEdgeP1,
         this.bufEdgePc,
+        this.bufEdgePc2,
         this.bufEdgeMeta,
         this.bufEdgeState,
         this.bufEdgeLens,
@@ -920,6 +941,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
         if (b) gl.deleteBuffer(b);
       }
       if (this.vaoEdge) gl.deleteVertexArray(this.vaoEdge);
+      if (this.vaoEdgeMacro) gl.deleteVertexArray(this.vaoEdgeMacro);
       if (this.vaoPts) gl.deleteVertexArray(this.vaoPts);
       if (this.vaoHub) gl.deleteVertexArray(this.vaoHub);
       if (this.vaoWire) gl.deleteVertexArray(this.vaoWire);
@@ -996,6 +1018,156 @@ export class WebGL2RendererBackend implements IRendererBackend {
 
   }
 
+  private rebuildEdgeDrawOrder(dataset: GraphDataset): void {
+    const b = dataset.buffers;
+    const csr = ensureDatasetCsr(dataset);
+    if (this.nodeDegrees.length !== b.nodeCount) this.nodeDegrees = new Uint32Array(b.nodeCount);
+    fillDegreesForPriority(b, csr, this.nodeDegrees);
+    this.edgeDrawOrder = computeEdgeDrawOrder({
+      edgeCount: b.edgeCount,
+      nodeCount: b.nodeCount,
+      edgeSources: b.edgeSources,
+      edgeTargets: b.edgeTargets,
+      edgeWeights: b.edgeWeights,
+      edgeKindFlags: b.edgeKindFlags,
+      nodeFlags: b.nodeFlags,
+      clusterL1: b.nodeClusterIds,
+      degrees: this.nodeDegrees,
+    });
+    if (this.edgeLeafFlags.length !== b.edgeCount) this.edgeLeafFlags = new Uint8Array(b.edgeCount);
+    for (let e = 0; e < b.edgeCount; e++) {
+      const u = b.edgeSources[e]!;
+      const v = b.edgeTargets[e]!;
+      this.edgeLeafFlags[e] = isLeafEdge(u, v, this.nodeDegrees, b.nodeFlags) ? 1 : 0;
+    }
+  }
+
+  private fillPermutedEdgeAttribs(dataset: GraphDataset): void {
+    const b = dataset.buffers;
+    const E = b.edgeCount;
+    const cp = getDisplayControlPoints(dataset);
+    const cp2 = getDisplayControlPoints2(dataset);
+    for (let i = 0; i < E; i++) {
+      const e = this.edgeDrawOrder[i] ?? i;
+      const s = b.edgeSources[e]!;
+      const t = b.edgeTargets[e]!;
+      const e4 = i * 4;
+      const e3 = i * 3;
+      const src3 = e * 3;
+      this.edgeMetaArr[e4] = b.edgeWeights[e]!;
+      this.edgeMetaArr[e4 + 1] = this.displayClusterId(b, s);
+      this.edgeMetaArr[e4 + 2] = this.displayClusterId(b, t);
+      const leafBit = (this.edgeLeafFlags[e] ?? 0) !== 0 ? LEAF_EDGE_META_BIT : 0;
+      this.edgeMetaArr[e4 + 3] = (b.edgeKindFlags[e]! | leafBit);
+
+      this.edgeStateArr[e4] = b.edgeFocusState[e * 2] ?? 1.0;
+      this.edgeStateArr[e4 + 1] = b.edgeFocusState[e * 2 + 1] ?? 0.0;
+      this.edgeStateArr[e4 + 2] = b.nodeRecency[s] ?? 0.5;
+      this.edgeStateArr[e4 + 3] = b.nodeRecency[t] ?? 0.5;
+
+      this.edgeLensArr[e4] = b.nodeBridgeScore[s] ?? 0;
+      this.edgeLensArr[e4 + 1] = b.nodeBridgeScore[t] ?? 0;
+      this.edgeLensArr[e4 + 2] = b.nodeInfoDensity[s] ?? 0.35;
+      this.edgeLensArr[e4 + 3] = b.nodeInfoDensity[t] ?? 0.35;
+
+      this.edgePcArr[e3] = cp[src3]!;
+      this.edgePcArr[e3 + 1] = cp[src3 + 1]!;
+      this.edgePcArr[e3 + 2] = cp[src3 + 2]!;
+      this.edgePc2Arr[e3] = cp2[src3]!;
+      this.edgePc2Arr[e3 + 1] = cp2[src3 + 1]!;
+      this.edgePc2Arr[e3 + 2] = cp2[src3 + 2]!;
+    }
+  }
+
+  private uploadPermutedControlPoints(): void {
+    const gl = this.gl;
+    const ds = this.dataset;
+    if (!gl || !ds) return;
+    const cp = getDisplayControlPoints(ds);
+    const cp2 = getDisplayControlPoints2(ds);
+    const E = this.edgeDrawOrder.length;
+    for (let i = 0; i < E; i++) {
+      const src3 = (this.edgeDrawOrder[i] ?? i) * 3;
+      const e3 = i * 3;
+      this.edgePcArr[e3] = cp[src3]!;
+      this.edgePcArr[e3 + 1] = cp[src3 + 1]!;
+      this.edgePcArr[e3 + 2] = cp[src3 + 2]!;
+      this.edgePc2Arr[e3] = cp2[src3]!;
+      this.edgePc2Arr[e3 + 1] = cp2[src3 + 1]!;
+      this.edgePc2Arr[e3 + 2] = cp2[src3 + 2]!;
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgePc);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.edgePcArr);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgePc2);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.edgePc2Arr);
+  }
+
+  private bindEdgeVao(
+    gl: WebGL2RenderingContext,
+    vao: WebGLVertexArrayObject | null,
+    ribbonBuf: WebGLBuffer | null,
+    vertCount: number,
+  ): void {
+    gl.bindVertexArray(vao);
+    const ribbonVerts = new Float32Array(vertCount * 2);
+    const segments = Math.max(1, vertCount / 2 - 1);
+    for (let k = 0; k <= segments; k++) {
+      const t = k / segments;
+      const off = k * 4;
+      ribbonVerts[off] = t;
+      ribbonVerts[off + 1] = -1.0;
+      ribbonVerts[off + 2] = t;
+      ribbonVerts[off + 3] = 1.0;
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, ribbonBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, ribbonVerts, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(0, 0);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgeP0);
+    gl.bufferData(gl.ARRAY_BUFFER, this.edgeP0Arr, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(1, 1);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgeP1);
+    gl.bufferData(gl.ARRAY_BUFFER, this.edgeP1Arr, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(2, 1);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgePc);
+    gl.bufferData(gl.ARRAY_BUFFER, this.edgePcArr, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 3, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(3, 1);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgeMeta);
+    gl.bufferData(gl.ARRAY_BUFFER, this.edgeMetaArr, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(4);
+    gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(4, 1);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgeState);
+    gl.bufferData(gl.ARRAY_BUFFER, this.edgeStateArr, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(5);
+    gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(5, 1);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgeLens);
+    gl.bufferData(gl.ARRAY_BUFFER, this.edgeLensArr, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(6);
+    gl.vertexAttribPointer(6, 4, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(6, 1);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgePc2);
+    gl.bufferData(gl.ARRAY_BUFFER, this.edgePc2Arr, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(7);
+    gl.vertexAttribPointer(7, 3, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(7, 1);
+  }
+
   private displayClusterId(buffers: GraphSimulationBuffers, nodeIndex: number): number {
     if (this.lastLensMode === 'classes') {
       return buffers.nodeClassIds?.[nodeIndex] ?? 7;
@@ -1037,6 +1209,8 @@ export class WebGL2RendererBackend implements IRendererBackend {
       'uIdleBright', 'uColorInt', 'uOpacity', 'uPulses', 'uFogDensity', 'uAdditiveMode',
       'uEdgeWidth', 'uEdgeHierarchy', 'uEdgeColorVar', 'uEdgeDensity', 'uHdrMode',
       'uCoreGradient', 'uNoPastel',
+      'uUseCubic', 'uCamDist', 'uEdgeThinning',
+      'uFrustum0', 'uFrustum1', 'uFrustum2', 'uFrustum3', 'uFrustum4', 'uFrustum5',
       'uLensMode', 'uClusterColor', 'uClusterCentroid', 'uClusterVisible',
     ]);
     this.uTone = this.lookupUniforms(gl, this.progTone, ['uHdrTex', 'uCoreSoften', 'uHdrGain', 'uNoPastel']);
@@ -1063,10 +1237,13 @@ export class WebGL2RendererBackend implements IRendererBackend {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
     this.vaoEdge = gl.createVertexArray();
+    this.vaoEdgeMacro = gl.createVertexArray();
     this.bufEdgeT = gl.createBuffer();
+    this.bufEdgeTMacro = gl.createBuffer();
     this.bufEdgeP0 = gl.createBuffer();
     this.bufEdgeP1 = gl.createBuffer();
     this.bufEdgePc = gl.createBuffer();
+    this.bufEdgePc2 = gl.createBuffer();
     this.bufEdgeMeta = gl.createBuffer();
     this.bufEdgeState = gl.createBuffer();
     this.bufEdgeLens = gl.createBuffer();

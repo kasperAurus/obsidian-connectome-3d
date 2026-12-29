@@ -15,6 +15,9 @@ export interface ConnectomePluginSettings {
   opacity: number;
   useAdditiveBlending: boolean;
   edgeCurvature: number;
+  edgeBundling: number;
+  leafOrbit: number;
+  edgeThinning: number;
   fogDensity: number;
   edgeBudget: number;
   minEdgeWeight: number;
@@ -48,6 +51,9 @@ export const DEFAULT_CONNECTOME_SETTINGS: ConnectomePluginSettings = {
   opacity: 0.88,
   useAdditiveBlending: true,
   edgeCurvature: 1.05,
+  edgeBundling: 0.68,
+  leafOrbit: 0.80,
+  edgeThinning: 0.70,
   fogDensity: 0.42,
   edgeBudget: 0.90,
   minEdgeWeight: 0.28,

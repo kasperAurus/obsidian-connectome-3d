@@ -32,7 +32,39 @@ import {
   type RenderBackendPreference,
   type RenderBackendType,
   type RoiBridgeDiagnostic,
+  type SimulationState,
 } from './types';
+
+const FOCUS_MASK_FILTER_KEYS: ReadonlyArray<keyof GraphFilterState> = [
+  'enabledClusterIds',
+  'focusMode',
+  'focusNodeIndex',
+  'focusHops',
+  'focusSphereRadius',
+  'hideOrphans',
+  'lensMode',
+  'enabledClasses',
+  'enabledPredicates',
+  'roiMode',
+  'roiClusterIndices',
+  'radarMode',
+  'pathNodeIndices',
+  'pathEdgeDirections',
+];
+
+/**
+ * Devuelve `true` solo si el parche de filtros altera las máscaras por nodo/arista
+ * (`nodeFocusState`, `edgeFocusState`, `nodeFlags`). Los filtros puramente GPU como
+ * `edgeBudget`, `minEdgeWeight`, `showLabels` o `showSynapticPulses` NO requieren
+ * recomputar máscaras ni subir VBOs.
+ */
+export function filterPatchNeedsFocusRecompute(patch: Partial<GraphFilterState>): boolean {
+  for (let i = 0; i < FOCUS_MASK_FILTER_KEYS.length; i++) {
+    const key = FOCUS_MASK_FILTER_KEYS[i]!;
+    if (patch[key] !== undefined) return true;
+  }
+  return false;
+}
 
 /**
  * Controlador principal agnóstico del grafo conectoma 3D.
@@ -76,6 +108,8 @@ export class ConnectomeEngine {
   private disposed = false;
   /** El usuario movió la cámara manualmente: el auto-encuadre en frío deja de actuar. */
   private cameraTouchedByUser = false;
+  /** El primer asentamiento en frío ya encuadró la escena; ajustes de slider no mueven la cámara. */
+  private initialSettledFramed = false;
   private safeFrameMargins: SafeFrameMargins = { ...DEFAULT_SAFE_FRAME_MARGINS };
   private lastSafeFrame: SafeFrameResult | null = null;
 
@@ -245,23 +279,50 @@ export class ConnectomeEngine {
     this.dataset = dataset;
 
     computeFocusAndLensMasks(dataset, this.filters);
+    dataset.positionsRevision = (dataset.positionsRevision ?? 0) + 1;
     this.rebuildVisualOverlay();
     this.renderer?.uploadDataset(dataset);
     this.simulation?.load(dataset);
+    this.simulation?.setLayoutVisuals?.({
+      leafOrbit: this.theme.leafOrbit ?? 0.80,
+      edgeBundling: this.theme.edgeBundling ?? 0.68,
+    });
 
     // Arranque en frío: encuadrar todo el grafo respetando los márgenes del HUD.
     this.cameraTouchedByUser = false;
+    this.initialSettledFramed = false;
     this.frameAllNodes({ animate: false });
 
     this.emitMetrics(0);
   }
 
-  public syncPositionsToRenderer(): void {
+  public syncPositionsToRenderer(simState?: SimulationState): void {
     if (!this.dataset || !this.renderer) return;
+    this.dataset.positionsRevision = (this.dataset.positionsRevision ?? 0) + 1;
     this.rebuildVisualOverlay();
     this.renderer.syncDynamicBuffers(this.dataset.buffers);
-    // Mientras el layout se asienta y el usuario no ha navegado, seguir el encuadre global.
-    if (!this.cameraTouchedByUser) this.frameAllNodes({ animate: false });
+    // Mientras el layout se asienta por primera vez y el usuario no ha navegado, seguir el encuadre global.
+    // Una vez asentado inicialmente, los sliders visuales (p. ej. Órbitas de hojas) no desplazan la cámara.
+    if (!this.cameraTouchedByUser && !this.initialSettledFramed) {
+      this.frameAllNodes({ animate: false });
+      if (simState === 'settled') this.initialSettledFramed = true;
+    }
+  }
+
+  /**
+   * Ruta rápida para actualizaciones solo de puntos de control HEB (p. ej. slider
+   * `Tractografía`): sube únicamente `bufEdgePc` / `bufEdgePc2` sin copiar posiciones ni re-encuadrar.
+   */
+  public syncControlPointsToRenderer(): void {
+    if (!this.dataset || !this.renderer) return;
+    if (this.theme.galaxiaEstelar) {
+      this.rebuildVisualOverlay();
+    }
+    if (this.renderer.syncControlPoints) {
+      this.renderer.syncControlPoints(this.dataset.buffers);
+    } else {
+      this.renderer.syncDynamicBuffers(this.dataset.buffers);
+    }
   }
 
   public refreshRendererDataset(dataset?: GraphDataset): void {
@@ -325,6 +386,7 @@ export class ConnectomeEngine {
    */
   public resetCamera(radius?: number): void {
     this.cameraTouchedByUser = false;
+    this.initialSettledFramed = true;
     if (radius === undefined && this.frameAllNodes({ animate: true })) return;
     this.orbit?.reset(radius ?? 260);
   }
@@ -428,6 +490,7 @@ export class ConnectomeEngine {
   public updateFilters(patch: Partial<GraphFilterState>): RoiBridgeDiagnostic | null {
     this.assertNotDisposed();
     this.filters = { ...this.filters, ...patch };
+    if (!filterPatchNeedsFocusRecompute(patch)) return null;
     return this.recomputeFocusMasks();
   }
 
@@ -440,7 +503,13 @@ export class ConnectomeEngine {
     }
     if (patch.galaxiaEstelar !== undefined) {
       this.rebuildVisualOverlay();
-      this.syncPositionsToRenderer();
+      this.syncPositionsToRenderer('settled');
+    }
+    if (patch.leafOrbit !== undefined || patch.edgeBundling !== undefined) {
+      const layoutPatch: { leafOrbit?: number; edgeBundling?: number } = {};
+      if (patch.leafOrbit !== undefined) layoutPatch.leafOrbit = this.theme.leafOrbit ?? 0.80;
+      if (patch.edgeBundling !== undefined) layoutPatch.edgeBundling = this.theme.edgeBundling ?? 0.68;
+      this.simulation?.setLayoutVisuals?.(layoutPatch);
     }
   }
 
@@ -449,6 +518,7 @@ export class ConnectomeEngine {
     if (!this.theme.galaxiaEstelar) {
       this.dataset.visualPositions = undefined;
       this.dataset.visualControlPoints = undefined;
+      this.dataset.visualControlPoints2 = undefined;
       this.dataset.visualCentroids = undefined;
       return;
     }
@@ -458,6 +528,10 @@ export class ConnectomeEngine {
     }
     if (!this.dataset.visualControlPoints || this.dataset.visualControlPoints.length !== b.edgeControlPoints.length) {
       this.dataset.visualControlPoints = new Float32Array(b.edgeControlPoints.length);
+    }
+    const cp2 = b.edgeControlPoints2;
+    if (cp2 && (!this.dataset.visualControlPoints2 || this.dataset.visualControlPoints2.length !== cp2.length)) {
+      this.dataset.visualControlPoints2 = new Float32Array(cp2.length);
     }
     if (!this.dataset.visualCentroids || this.dataset.visualCentroids.length < 16 * 3) {
       this.dataset.visualCentroids = new Float32Array(16 * 3);
@@ -474,6 +548,8 @@ export class ConnectomeEngine {
       edgeTargets: b.edgeTargets,
       edgeControlPoints: b.edgeControlPoints,
       outControlPoints: this.dataset.visualControlPoints,
+      edgeControlPoints2: b.edgeControlPoints2,
+      outControlPoints2: this.dataset.visualControlPoints2,
     });
   }
 
@@ -500,6 +576,10 @@ export class ConnectomeEngine {
     this.simulation = driver;
     if (this.dataset) {
       this.simulation.load(this.dataset);
+      this.simulation.setLayoutVisuals?.({
+        leafOrbit: this.theme.leafOrbit ?? 0.80,
+        edgeBundling: this.theme.edgeBundling ?? 0.68,
+      });
     }
   }
 

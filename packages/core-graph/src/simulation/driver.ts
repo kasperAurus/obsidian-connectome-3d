@@ -46,6 +46,17 @@ export class BarnesHutWorkerDriver implements ISimulationDriver {
   private _energy = 0;
   private disposed = false;
 
+  // Backpressure latest-only para sliders sin acumulación de cola en el Worker
+  private leafOrbit = 0.80;
+  private edgeBundling = 0.68;
+  private layoutVisualsInFlight = false;
+  private pendingLayoutVisuals: { leafOrbit?: number; edgeBundling?: number } | null = null;
+  private communitiesInFlight = false;
+  private pendingGammaPatch: Partial<TopologySimConfig> | null = null;
+  private gammaDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingPhysicsPatch: Partial<TopologySimConfig> | null = null;
+  private physicsThrottleTimer: ReturnType<typeof setTimeout> | null = null;
+
   constructor(options: BarnesHutDriverOptions) {
     this.createWorker = options.createWorker;
     this.callbacks = options.callbacks ?? {};
@@ -83,6 +94,8 @@ export class BarnesHutWorkerDriver implements ISimulationDriver {
 
     this._state = 'running';
     this._energy = 1.0;
+    this.clearPendingControlQueues();
+    this.communitiesInFlight = true;
 
     const msg: WorkerInboundMsg = {
       type: 'INIT_GRAPH',
@@ -98,6 +111,8 @@ export class BarnesHutWorkerDriver implements ISimulationDriver {
       hasSnapshot: this.hasSnapshot,
       seed: this.seed,
       config: this.config,
+      leafOrbit: this.leafOrbit,
+      edgeBundling: this.edgeBundling,
     };
 
     this.worker?.postMessage(msg, [
@@ -138,6 +153,8 @@ export class BarnesHutWorkerDriver implements ISimulationDriver {
   public resetToChaos(seed?: number): void {
     if (this.disposed || !this.worker) return;
     this._state = 'running';
+    this.layoutVisualsInFlight = false;
+    this.pendingLayoutVisuals = null;
     const msg: WorkerInboundMsg = { type: 'CHAOS', seed };
     this.worker.postMessage(msg);
   }
@@ -166,9 +183,126 @@ export class BarnesHutWorkerDriver implements ISimulationDriver {
   public updateConfig(patch: Partial<TopologySimConfig>): void {
     if (this.disposed) return;
     this.config = { ...this.config, ...patch };
-    if (this.worker) {
-      const msg: WorkerInboundMsg = { type: 'UPDATE_CONFIG', config: patch };
+    if (!this.worker) return;
+
+    const gammaPatch: Partial<TopologySimConfig> = {};
+    const physicsPatch: Partial<TopologySimConfig> = {};
+    let hasGamma = false;
+    let hasPhysics = false;
+
+    for (const key of Object.keys(patch) as Array<keyof TopologySimConfig>) {
+      const val = patch[key];
+      if (val === undefined) continue;
+      if (key === 'gamma1' || key === 'gamma0') {
+        (gammaPatch as Record<string, unknown>)[key] = val;
+        hasGamma = true;
+      } else {
+        (physicsPatch as Record<string, unknown>)[key] = val;
+        hasPhysics = true;
+      }
+    }
+
+    if (hasGamma) {
+      this.pendingGammaPatch = { ...(this.pendingGammaPatch ?? {}), ...gammaPatch };
+      if (this.gammaDebounceTimer !== null) clearTimeout(this.gammaDebounceTimer);
+      this.gammaDebounceTimer = setTimeout(() => {
+        this.gammaDebounceTimer = null;
+        this.flushGammaConfig();
+      }, 180);
+    }
+
+    if (hasPhysics) {
+      this.pendingPhysicsPatch = { ...(this.pendingPhysicsPatch ?? {}), ...physicsPatch };
+      if (this.physicsThrottleTimer === null) {
+        this.physicsThrottleTimer = setTimeout(() => {
+          this.physicsThrottleTimer = null;
+          this.flushPhysicsConfig();
+        }, 48);
+      }
+    }
+  }
+
+  public setLayoutVisuals(patch: { leafOrbit?: number; edgeBundling?: number }): void {
+    if (this.disposed) return;
+    const effective: { leafOrbit?: number; edgeBundling?: number } = {};
+    if (patch.leafOrbit !== undefined && Math.abs(patch.leafOrbit - this.leafOrbit) > 1e-6) {
+      this.leafOrbit = patch.leafOrbit;
+      effective.leafOrbit = patch.leafOrbit;
+    }
+    if (
+      patch.edgeBundling !== undefined &&
+      Math.abs(patch.edgeBundling - this.edgeBundling) > 1e-6
+    ) {
+      this.edgeBundling = patch.edgeBundling;
+      effective.edgeBundling = patch.edgeBundling;
+    }
+    if (effective.leafOrbit === undefined && effective.edgeBundling === undefined) return;
+    if (!this.worker) return;
+
+    if (this._state !== 'settled') {
+      // Mientras la simulación corre, solo actualiza escalares en Worker sin encolar trabajo pesado.
+      const msg: WorkerInboundMsg = {
+        type: 'SET_LAYOUT_VISUALS',
+        leafOrbit: effective.leafOrbit,
+        edgeBundling: effective.edgeBundling,
+      };
       this.worker.postMessage(msg);
+      return;
+    }
+
+    this.pendingLayoutVisuals = { ...(this.pendingLayoutVisuals ?? {}), ...effective };
+    if (!this.layoutVisualsInFlight) {
+      this.flushLayoutVisuals();
+    }
+  }
+
+  private flushLayoutVisuals(): void {
+    if (this.disposed || !this.worker || !this.pendingLayoutVisuals) return;
+    const patch = this.pendingLayoutVisuals;
+    this.pendingLayoutVisuals = null;
+    this.layoutVisualsInFlight = this._state === 'settled';
+    const msg: WorkerInboundMsg = {
+      type: 'SET_LAYOUT_VISUALS',
+      leafOrbit: patch.leafOrbit,
+      edgeBundling: patch.edgeBundling,
+    };
+    this.worker.postMessage(msg);
+  }
+
+  private flushGammaConfig(): void {
+    if (this.disposed || !this.worker || !this.pendingGammaPatch || this.communitiesInFlight) {
+      return;
+    }
+    const patch = this.pendingGammaPatch;
+    this.pendingGammaPatch = null;
+    this.communitiesInFlight = true;
+    const msg: WorkerInboundMsg = { type: 'UPDATE_CONFIG', config: patch };
+    this.worker.postMessage(msg);
+  }
+
+  private flushPhysicsConfig(): void {
+    if (this.disposed || !this.worker || !this.pendingPhysicsPatch) return;
+    const patch = this.pendingPhysicsPatch;
+    this.pendingPhysicsPatch = null;
+    this.layoutVisualsInFlight = false;
+    this.pendingLayoutVisuals = null;
+    const msg: WorkerInboundMsg = { type: 'UPDATE_CONFIG', config: patch };
+    this.worker.postMessage(msg);
+  }
+
+  private clearPendingControlQueues(): void {
+    this.layoutVisualsInFlight = false;
+    this.pendingLayoutVisuals = null;
+    this.communitiesInFlight = false;
+    this.pendingGammaPatch = null;
+    this.pendingPhysicsPatch = null;
+    if (this.gammaDebounceTimer !== null) {
+      clearTimeout(this.gammaDebounceTimer);
+      this.gammaDebounceTimer = null;
+    }
+    if (this.physicsThrottleTimer !== null) {
+      clearTimeout(this.physicsThrottleTimer);
+      this.physicsThrottleTimer = null;
     }
   }
 
@@ -192,6 +326,8 @@ export class BarnesHutWorkerDriver implements ISimulationDriver {
     const modifiedCopy = new Uint32Array(modifiedNodeIndices);
 
     this._state = 'running';
+    this.clearPendingControlQueues();
+    this.communitiesInFlight = true;
     const msg: WorkerInboundMsg = {
       type: 'UPDATE_INCREMENTAL',
       nodeCount: b.nodeCount,
@@ -228,6 +364,7 @@ export class BarnesHutWorkerDriver implements ISimulationDriver {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.clearPendingControlQueues();
     this.worker?.terminate();
     this.worker = null;
     this.dataset = null;
@@ -321,7 +458,11 @@ export class BarnesHutWorkerDriver implements ISimulationDriver {
             if (cl && semanticLabels[k]) cl.label = semanticLabels[k]!;
           }
         }
+        this.communitiesInFlight = false;
         this.callbacks.onCommunitiesReady?.(ds, msg.modularityQ);
+        if (this.pendingGammaPatch && this.gammaDebounceTimer === null) {
+          this.flushGammaConfig();
+        }
         break;
       }
 
@@ -363,7 +504,14 @@ export class BarnesHutWorkerDriver implements ISimulationDriver {
       case 'HEB_READY': {
         if (msg.edgeControlPoints.length === b.edgeControlPoints.length) {
           b.edgeControlPoints = msg.edgeControlPoints;
+          if (msg.edgeControlPoints2 && msg.edgeControlPoints2.length === b.edgeControlPoints.length) {
+            b.edgeControlPoints2 = msg.edgeControlPoints2;
+          }
           this.callbacks.onHebUpdated?.(ds);
+        }
+        this.layoutVisualsInFlight = false;
+        if (this.pendingLayoutVisuals !== null && this._state === 'settled') {
+          this.flushLayoutVisuals();
         }
         break;
       }

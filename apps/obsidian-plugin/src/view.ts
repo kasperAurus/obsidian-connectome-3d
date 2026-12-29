@@ -3,6 +3,7 @@ import {
   ConnectomeEngine,
   FallbackMainThreadDriver,
   NodeFlag,
+  createValueCoalescer,
   getNodeConnections,
   renderMatCapPreview,
   searchNodes,
@@ -18,6 +19,7 @@ import {
   type SimulationState,
   type SphereStyle,
   type TopologySimConfig,
+  type ValueCoalescerOptions,
   type VisualThemeId,
 } from '@core-graph';
 import { ItemView, Menu, Platform, Scope, type TAbstractFile, type TFile, type WorkspaceLeaf } from 'obsidian';
@@ -170,6 +172,9 @@ export class ConnectomeGraphView extends ItemView {
         useAdditiveBlending: settings.useAdditiveBlending,
         fogDensity: settings.fogDensity,
         edgeCurvature: settings.edgeCurvature,
+        edgeBundling: settings.edgeBundling ?? 0.68,
+        leafOrbit: settings.leafOrbit ?? 0.80,
+        edgeThinning: settings.edgeThinning ?? 0.70,
         breathingAmplitude: settings.breathingEnabled ? 0.24 : 0,
         lodDebug: settings.lodDebug,
         visualTheme: settings.visualTheme ?? 'cosmic',
@@ -343,14 +348,14 @@ export class ConnectomeGraphView extends ItemView {
         this.driver?.start();
       },
       onPositionsUpdated: (_updatedDs: GraphDataset, state: SimulationState) => {
-        this.engine?.syncPositionsToRenderer();
+        this.engine?.syncPositionsToRenderer(state);
         this.updateSimStatus(state);
         if (state === 'settled') {
           void this.persistBinaryCache(false);
         }
       },
       onHebUpdated: () => {
-        this.engine?.syncPositionsToRenderer();
+        this.engine?.syncControlPointsToRenderer();
       },
       onAuditReport: (report: AuditReport) => this.renderAudit(report),
       onError: (err: Error) => {
@@ -409,14 +414,14 @@ export class ConnectomeGraphView extends ItemView {
           this.driver?.start();
         },
         onPositionsUpdated: (_updatedDs, state) => {
-          this.engine?.syncPositionsToRenderer();
+          this.engine?.syncPositionsToRenderer(state);
           this.updateSimStatus(state);
           if (state === 'settled') {
             void this.persistBinaryCache(false);
           }
         },
         onHebUpdated: () => {
-          this.engine?.syncPositionsToRenderer();
+          this.engine?.syncControlPointsToRenderer();
         },
         onAuditReport: (report) => this.renderAudit(report),
       },
@@ -1171,6 +1176,7 @@ export class ConnectomeGraphView extends ItemView {
       value: number,
       fmt: (v: number) => string,
       onChange: (v: number) => void,
+      coalesceOpts?: ValueCoalescerOptions,
     ): void => {
       const row = parent.createDiv({ cls: 'c3d-slider-row' });
       const head = row.createDiv({ cls: 'c3d-slider-head' });
@@ -1185,6 +1191,7 @@ export class ConnectomeGraphView extends ItemView {
 
       let lastEmitted = value;
       const stepDecimals = (String(step).split('.')[1] ?? '').length;
+      const coalescer = createValueCoalescer<number>(onChange, coalesceOpts);
 
       const applyValue = (rawVal: number): void => {
         const clamped = Math.max(min, Math.min(max, rawVal));
@@ -1194,7 +1201,7 @@ export class ConnectomeGraphView extends ItemView {
         valEl.textContent = fmt(finalVal);
         if (Math.abs(finalVal - lastEmitted) > 1e-6) {
           lastEmitted = finalVal;
-          onChange(finalVal);
+          coalescer.schedule(finalVal);
         }
       };
 
@@ -1207,6 +1214,10 @@ export class ConnectomeGraphView extends ItemView {
 
       this.registerDomEvent(input, 'input', () => {
         applyValue(parseFloat(input.value));
+      });
+      this.registerDomEvent(input, 'change', () => {
+        applyValue(parseFloat(input.value));
+        coalescer.flush();
       });
 
       // Control táctil directo para iOS WKWebView: bloquea el arrastre del panel y permite deslizar el slider suavemente
@@ -1243,6 +1254,7 @@ export class ConnectomeGraphView extends ItemView {
         (ev: TouchEvent) => {
           if (!touchDragging) return;
           touchDragging = false;
+          coalescer.flush();
           ev.stopPropagation();
         },
         { passive: true },
@@ -1252,6 +1264,7 @@ export class ConnectomeGraphView extends ItemView {
         'touchcancel',
         () => {
           touchDragging = false;
+          coalescer.flush();
         },
         { passive: true },
       );
@@ -1447,26 +1460,26 @@ export class ConnectomeGraphView extends ItemView {
 
     const blkParams = paneMotor.createDiv({ cls: 'c3d-section' });
     blkParams.createDiv({ cls: 'c3d-sec-title', text: 'Parámetros LinLog + Barnes-Hut 3D' });
-    addSlider(blkParams, 'Atracción LinLog (k_a)', 0.2, 2.5, 0.05, settings.ka, (v) => v.toFixed(2), (ka) => {
+    addSlider(blkParams, 'Atracción LinLog (k_a)', 0.2, 2.5, 0.01, settings.ka, (v) => v.toFixed(2), (ka) => {
       this.driver?.updateConfig?.({ ka });
       this.queueSaveSettings({ ka });
-    });
-    addSlider(blkParams, 'Repulsión Barnes-Hut (k_r)', 4.0, 60.0, 1.0, settings.kr, (v) => v.toFixed(1), (kr) => {
+    }, { minIntervalMs: 32 });
+    addSlider(blkParams, 'Repulsión Barnes-Hut (k_r)', 4.0, 60.0, 0.5, settings.kr, (v) => v.toFixed(1), (kr) => {
       this.driver?.updateConfig?.({ kr });
       this.queueSaveSettings({ kr });
-    });
-    addSlider(blkParams, 'Resolución Leiden (γ₁)', 0.35, 1.6, 0.05, settings.gamma1, (v) => v.toFixed(2), (gamma1) => {
+    }, { minIntervalMs: 32 });
+    addSlider(blkParams, 'Resolución Leiden (γ₁)', 0.35, 1.6, 0.01, settings.gamma1, (v) => v.toFixed(2), (gamma1) => {
       this.driver?.updateConfig?.({ gamma1 });
       this.queueSaveSettings({ gamma1 });
-    });
-    addSlider(blkParams, 'Precisión Octree (θ)', 0.45, 1.35, 0.05, settings.thetaCold, (v) => v.toFixed(2), (thetaCold) => {
+    }, { debounceMs: 180 });
+    addSlider(blkParams, 'Precisión Octree (θ)', 0.45, 1.35, 0.01, settings.thetaCold, (v) => v.toFixed(2), (thetaCold) => {
       this.driver?.updateConfig?.({ thetaCold });
       this.queueSaveSettings({ thetaCold });
-    });
-    addSlider(blkParams, 'Sesgo de campo (k_tax)', 0.0, 0.03, 0.002, settings.ktax, (v) => v.toFixed(3), (ktax) => {
+    }, { minIntervalMs: 32 });
+    addSlider(blkParams, 'Sesgo de campo (k_tax)', 0.0, 0.03, 0.001, settings.ktax, (v) => v.toFixed(3), (ktax) => {
       this.driver?.updateConfig?.({ ktax });
       this.queueSaveSettings({ ktax });
-    });
+    }, { minIntervalMs: 32 });
 
     const blkAudit = paneMotor.createDiv({ cls: 'c3d-section' });
     const audHead = blkAudit.createDiv({ cls: 'c3d-sec-title' });
@@ -1607,15 +1620,27 @@ export class ConnectomeGraphView extends ItemView {
 
     const blkFibers = paneRed.createDiv({ cls: 'c3d-section' });
     blkFibers.createDiv({ cls: 'c3d-sec-title', text: 'Fibras HEB, Niebla y Presupuesto' });
-    addSlider(blkFibers, 'Curvatura HEB', 0.0, 1.2, 0.04, settings.edgeCurvature, (v) => v.toFixed(2), (edgeCurvature) => {
+    addSlider(blkFibers, 'Curvatura HEB', 0.0, 1.2, 0.01, settings.edgeCurvature, (v) => v.toFixed(2), (edgeCurvature) => {
       this.engine?.updateTheme({ edgeCurvature });
       this.queueSaveSettings({ edgeCurvature });
     });
-    addSlider(blkFibers, 'Niebla de profundidad 3D', 0.0, 0.9, 0.02, settings.fogDensity, (v) => v.toFixed(2), (fogDensity) => {
+    addSlider(blkFibers, 'Tractografía (bundling)', 0.0, 1.0, 0.01, settings.edgeBundling ?? 0.68, (v) => v.toFixed(2), (edgeBundling) => {
+      this.engine?.updateTheme({ edgeBundling });
+      this.queueSaveSettings({ edgeBundling });
+    });
+    addSlider(blkFibers, 'Órbitas de hojas', 0.0, 1.0, 0.01, settings.leafOrbit ?? 0.80, (v) => v.toFixed(2), (leafOrbit) => {
+      this.engine?.updateTheme({ leafOrbit });
+      this.queueSaveSettings({ leafOrbit });
+    });
+    addSlider(blkFibers, 'Aligerado Macro', 0.0, 1.0, 0.01, settings.edgeThinning ?? 0.70, (v) => v.toFixed(2), (edgeThinning) => {
+      this.engine?.updateTheme({ edgeThinning });
+      this.queueSaveSettings({ edgeThinning });
+    });
+    addSlider(blkFibers, 'Niebla de profundidad 3D', 0.0, 0.9, 0.01, settings.fogDensity, (v) => v.toFixed(2), (fogDensity) => {
       this.engine?.updateTheme({ fogDensity });
       this.queueSaveSettings({ fogDensity });
     });
-    addSlider(blkFibers, 'Presupuesto de fibras', 20, 100, 4, Math.round(settings.edgeBudget * 100), (v) => `${Math.round(v)}%`, (pct) => {
+    addSlider(blkFibers, 'Presupuesto de fibras', 20, 100, 1, Math.round(settings.edgeBudget * 100), (v) => `${Math.round(v)}%`, (pct) => {
       const edgeBudget = pct / 100;
       this.engine?.updateFilters({ edgeBudget });
       this.queueSaveSettings({ edgeBudget });

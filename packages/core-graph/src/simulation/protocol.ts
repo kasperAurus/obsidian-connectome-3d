@@ -20,6 +20,8 @@ export type WorkerInboundMsg =
       hasSnapshot: boolean;
       seed?: number;
       config: TopologySimConfig;
+      leafOrbit?: number;
+      edgeBundling?: number;
     }
   | { type: 'STEP_START' }
   | { type: 'PAUSE' }
@@ -49,7 +51,8 @@ export type WorkerInboundMsg =
       newNodeStartIndex: number;
     }
   | { type: 'RETURN_BUFFER'; positions: Float32Array }
-  | { type: 'RUN_AUDIT' };
+  | { type: 'RUN_AUDIT' }
+  | { type: 'SET_LAYOUT_VISUALS'; leafOrbit?: number; edgeBundling?: number };
 
 export type WorkerOutboundMsg =
   | {
@@ -77,6 +80,7 @@ export type WorkerOutboundMsg =
   | {
       type: 'HEB_READY';
       edgeControlPoints: Float32Array;
+      edgeControlPoints2?: Float32Array;
     }
   | {
       type: 'AUDIT_REPORT';

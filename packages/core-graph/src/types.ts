@@ -166,6 +166,8 @@ export interface GraphSimulationBuffers {
   edgeWeights: Float32Array;
   edgeKindFlags: Uint8Array;
   edgeControlPoints: Float32Array;
+  /** Segundo punto de control cúbico (`E * 3`). Ausente ⇒ render cuadrático clásico. */
+  edgeControlPoints2?: Float32Array;
   edgeFocusState: Float32Array; // stride 2: [focus, dirMode]
 
   clusterCentroids: Float32Array;
@@ -184,7 +186,10 @@ export interface GraphDataset {
   /** Overlay visual (Galaxia Estelar). El layout físico permanece en `buffers.nodePositions`. */
   visualPositions?: Float32Array;
   visualControlPoints?: Float32Array;
+  visualControlPoints2?: Float32Array;
   visualCentroids?: Float32Array;
+  /** Revisión monótona de posiciones/overlay; el backend omite copias P0/P1 si no cambia. */
+  positionsRevision?: number;
   generatedAt: number;
   ontologyVersion?: number;
   indiceMeta?: {
@@ -261,6 +266,12 @@ export interface GraphThemeConfig {
   hdrCoreSoften?: number;
   colorPalette?: ColorPaletteMode;
   coreGradient?: number;
+  /** Intensidad de tractografía cúbica (0 = curvas cuadráticas actuales). */
+  edgeBundling?: number;
+  /** Mezcla de órbitas periféricas de hojas en [0, 1]. */
+  leafOrbit?: number;
+  /** Aligerado de capilares de hoja en zoom Macro. */
+  edgeThinning?: number;
 }
 
 export interface TopologySimConfig {
@@ -374,6 +385,7 @@ export interface IRendererBackend {
   initialize(canvas: HTMLCanvasElement, theme: GraphThemeConfig): Promise<void>;
   uploadDataset(dataset: GraphDataset): void;
   syncDynamicBuffers(buffers: GraphSimulationBuffers): void;
+  syncControlPoints?(buffers: GraphSimulationBuffers): void;
   syncFocusAndFlags?(buffers: GraphSimulationBuffers): void;
   renderFrame(camera: CameraState, filters: GraphFilterState, theme: GraphThemeConfig, timeSec: number): void;
   resize(widthCss: number, heightCss: number, dpr: number): void;
@@ -395,6 +407,8 @@ export interface ISimulationDriver {
   ): void;
   setPinned(nodeIndex: number, pinned: boolean, position?: Vec3Tuple): void;
   updateConfig?(patch: Partial<TopologySimConfig>): void;
+  /** Reaplica órbitas de hojas y/o bundling cúbico sobre el layout asentado. */
+  setLayoutVisuals?(patch: { leafOrbit?: number; edgeBundling?: number }): void;
   runAudit?(): void;
   dispose(): void;
 }
@@ -479,6 +493,9 @@ export const DEFAULT_THEME_CONFIG: GraphThemeConfig = {
   hdrCoreSoften: 1.05,
   colorPalette: 'cosmic',
   coreGradient: 0.78,
+  edgeBundling: 0.68,
+  leafOrbit: 0.80,
+  edgeThinning: 0.70,
   defaultClusterPalette: [
     '#D91E36',
     '#1D56E8',

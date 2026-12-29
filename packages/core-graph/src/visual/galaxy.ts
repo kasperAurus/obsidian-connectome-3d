@@ -13,6 +13,14 @@ export function getDisplayControlPoints(dataset: GraphDataset): Float32Array {
   return dataset.buffers.edgeControlPoints;
 }
 
+export function getDisplayControlPoints2(dataset: GraphDataset): Float32Array {
+  const vis = dataset.visualControlPoints2;
+  const src = dataset.buffers.edgeControlPoints2;
+  if (vis && src && vis.length === src.length) return vis;
+  if (src && src.length === dataset.buffers.edgeControlPoints.length) return src;
+  return getDisplayControlPoints(dataset);
+}
+
 /**
  * Modo visual aditivo Galaxia Estelar.
  * Reubica centroides de comunidad sobre brazos espirales logarítmicos
@@ -31,6 +39,8 @@ export interface GalaxyLayoutInput {
   edgeTargets?: Uint32Array;
   edgeControlPoints?: Float32Array;
   outControlPoints?: Float32Array;
+  edgeControlPoints2?: Float32Array;
+  outControlPoints2?: Float32Array;
 }
 
 export interface GalaxyFidelityInput {
@@ -173,6 +183,43 @@ export function applyGalaxiaEstelarLayout(input: GalaxyLayoutInput): void {
       outControlPoints[e3] = px + (edgeControlPoints[e3]! - ox) * intraScale;
       outControlPoints[e3 + 1] = py + (edgeControlPoints[e3 + 1]! - oy) * intraScale;
       outControlPoints[e3 + 2] = pz + (edgeControlPoints[e3 + 2]! - oz) * intraScale;
+    }
+  }
+
+  const edgeControlPoints2 = input.edgeControlPoints2;
+  const outControlPoints2 = input.outControlPoints2;
+  if (
+    edgeCount > 0 &&
+    edgeSources &&
+    edgeControlPoints2 &&
+    outControlPoints2 &&
+    outControlPoints2.length >= edgeCount * 3
+  ) {
+    for (let e = 0; e < edgeCount; e++) {
+      const src = edgeSources[e]!;
+      const dst = input.edgeTargets ? input.edgeTargets[e]! : src;
+      const c0 = src < nodeCount ? clusterIds[src]! : 0;
+      const c1 = dst < nodeCount ? clusterIds[dst]! : c0;
+      const e3 = e * 3;
+      const use0 = c0 < K && counts[c0]! > 0;
+      const use1 = c1 < K && counts[c1]! > 0;
+      if (!use0 && !use1) {
+        outControlPoints2[e3] = edgeControlPoints2[e3]!;
+        outControlPoints2[e3 + 1] = edgeControlPoints2[e3 + 1]!;
+        outControlPoints2[e3 + 2] = edgeControlPoints2[e3 + 2]!;
+        continue;
+      }
+      const a = use0 ? c0 : c1;
+      const b = use1 ? c1 : c0;
+      const ox = (cx[a]! + cx[b]!) * 0.5;
+      const oy = (cy[a]! + cy[b]!) * 0.5;
+      const oz = (cz[a]! + cz[b]!) * 0.5;
+      const px = (nx[a]! + nx[b]!) * 0.5;
+      const py = (ny[a]! + ny[b]!) * 0.5;
+      const pz = (nz[a]! + nz[b]!) * 0.5;
+      outControlPoints2[e3] = px + (edgeControlPoints2[e3]! - ox) * intraScale;
+      outControlPoints2[e3 + 1] = py + (edgeControlPoints2[e3 + 1]! - oy) * intraScale;
+      outControlPoints2[e3 + 2] = pz + (edgeControlPoints2[e3 + 2]! - oz) * intraScale;
     }
   }
 }
