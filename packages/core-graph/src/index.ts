@@ -139,3 +139,23 @@ export {
   searchNodes,
   BreadcrumbTrail,
 } from './interaction/lenses';
+
+// Fase 3A: etiquetas semánticas TF-IDF y encuadre con márgenes seguros
+export {
+  computeSemanticClusterLabels,
+  restoreSpanishAccents,
+  foldDiacritics,
+  SPANISH_ACCENT_MAP,
+  type ClusterLabelNode,
+  type SemanticClusterLabelOptions,
+} from './simulation/semantic-labels';
+export { labelLeidenClusters, deriveSemanticClusterLabel } from './simulation/weights';
+export {
+  computeSafeFrame,
+  pointsInsideSafeRect,
+  orbitBasis,
+  DEFAULT_SAFE_FRAME_MARGINS,
+  type SafeFrameInput,
+  type SafeFrameResult,
+  type SafeFrameMargins,
+} from './interaction/framing';

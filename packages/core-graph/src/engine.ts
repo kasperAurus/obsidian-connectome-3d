@@ -1,5 +1,11 @@
 import { InternalOrbitController } from './interaction/camera';
 import {
+  computeSafeFrame,
+  DEFAULT_SAFE_FRAME_MARGINS,
+  type SafeFrameMargins,
+  type SafeFrameResult,
+} from './interaction/framing';
+import {
   BreadcrumbTrail,
   computeFocusAndLensMasks,
 } from './interaction/lenses';
@@ -68,6 +74,10 @@ export class ConnectomeEngine {
   private fpsFrames = 0;
   private lastFps = 0;
   private disposed = false;
+  /** El usuario movió la cámara manualmente: el auto-encuadre en frío deja de actuar. */
+  private cameraTouchedByUser = false;
+  private safeFrameMargins: SafeFrameMargins = { ...DEFAULT_SAFE_FRAME_MARGINS };
+  private lastSafeFrame: SafeFrameResult | null = null;
 
   constructor(options: ConnectomeEngineOptions) {
     this.container = options.container;
@@ -197,6 +207,9 @@ export class ConnectomeEngine {
           this.camera.position[1] - this.camera.target[1],
           this.camera.position[2] - this.camera.target[2],
         ) || 260,
+        onUserInput: () => {
+          this.cameraTouchedByUser = true;
+        },
         callbacks: {
           onMove: () => this.triggerDynamicDpr(),
           onTap: (cx, cy) => this.handlePointerTap(cx, cy, false),
@@ -236,6 +249,10 @@ export class ConnectomeEngine {
     this.renderer?.uploadDataset(dataset);
     this.simulation?.load(dataset);
 
+    // Arranque en frío: encuadrar todo el grafo respetando los márgenes del HUD.
+    this.cameraTouchedByUser = false;
+    this.frameAllNodes({ animate: false });
+
     this.emitMetrics(0);
   }
 
@@ -243,6 +260,8 @@ export class ConnectomeEngine {
     if (!this.dataset || !this.renderer) return;
     this.rebuildVisualOverlay();
     this.renderer.syncDynamicBuffers(this.dataset.buffers);
+    // Mientras el layout se asienta y el usuario no ha navegado, seguir el encuadre global.
+    if (!this.cameraTouchedByUser) this.frameAllNodes({ animate: false });
   }
 
   public refreshRendererDataset(dataset?: GraphDataset): void {
@@ -300,8 +319,63 @@ export class ConnectomeEngine {
     this.orbit.flyTo(pos[nodeIndex * 3]!, pos[nodeIndex * 3 + 1]!, pos[nodeIndex * 3 + 2]!, dist);
   }
 
-  public resetCamera(radius = 260): void {
-    this.orbit?.reset(radius);
+  /**
+   * Vista global. Sin argumento explícito encuadra todos los nodos con márgenes
+   * seguros para el HUD; un radio explícito conserva el comportamiento previo.
+   */
+  public resetCamera(radius?: number): void {
+    this.cameraTouchedByUser = false;
+    if (radius === undefined && this.frameAllNodes({ animate: true })) return;
+    this.orbit?.reset(radius ?? 260);
+  }
+
+  public setSafeFrameMargins(margins: Partial<SafeFrameMargins>): void {
+    this.safeFrameMargins = { ...this.safeFrameMargins, ...margins };
+  }
+
+  public getLastSafeFrame(): SafeFrameResult | null {
+    return this.lastSafeFrame;
+  }
+
+  /** Encuadra la esfera envolvente de todos los nodos visibles dentro del área libre de HUD. */
+  public frameAllNodes(options: { animate?: boolean } = {}): boolean {
+    const ds = this.dataset;
+    if (!ds || !this.orbit) return false;
+    const b = ds.buffers;
+    const positions =
+      ds.visualPositions && ds.visualPositions.length === b.nodePositions.length ? ds.visualPositions : b.nodePositions;
+    const flags = b.nodeFlags;
+    const frame = computeSafeFrame({
+      positions,
+      nodeCount: b.nodeCount,
+      skip: (i) => ((flags[i] ?? 0) & NodeFlag.FUTURE) !== 0,
+      aspect: this.widthCss / Math.max(1, this.heightCss),
+      fovDeg: this.camera.fovDeg,
+      padding: 2.5,
+    });
+    if (!frame) return false;
+    // márgenes configurables: recalcular si difieren de los valores por defecto
+    const m = this.safeFrameMargins;
+    const custom =
+      m.top !== DEFAULT_SAFE_FRAME_MARGINS.top ||
+      m.bottom !== DEFAULT_SAFE_FRAME_MARGINS.bottom ||
+      m.side !== DEFAULT_SAFE_FRAME_MARGINS.side;
+    const finalFrame = custom
+      ? computeSafeFrame({
+          positions,
+          nodeCount: b.nodeCount,
+          skip: (i) => ((flags[i] ?? 0) & NodeFlag.FUTURE) !== 0,
+          aspect: this.widthCss / Math.max(1, this.heightCss),
+          fovDeg: this.camera.fovDeg,
+          padding: 2.5,
+          margins: m,
+        }) ?? frame
+      : frame;
+    this.lastSafeFrame = finalFrame;
+    const [tx, ty, tz] = finalFrame.target;
+    if (options.animate) this.orbit.frameTo(tx, ty, tz, finalFrame.distance);
+    else this.orbit.snapTo(tx, ty, tz, finalFrame.distance);
+    return true;
   }
 
   public togglePinNode(nodeIndex: number): boolean {

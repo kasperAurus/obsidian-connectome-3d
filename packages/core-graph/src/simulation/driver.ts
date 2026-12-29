@@ -11,7 +11,7 @@ import {
   type Vec3Tuple,
 } from '../types';
 import type { WorkerFactory, WorkerInboundMsg, WorkerOutboundMsg } from './protocol';
-import { deriveSemanticClusterLabel } from './weights';
+import { labelLeidenClusters } from './weights';
 
 export interface BarnesHutDriverCallbacks {
   onCommunitiesReady?: (dataset: GraphDataset, modularityQ: number) => void;
@@ -297,7 +297,7 @@ export class BarnesHutWorkerDriver implements ISimulationDriver {
           nextClusters.push({
             index: k,
             id: `leiden:${k}`,
-            label: deriveSemanticClusterLabel(ds.nodes, b.nodeClusterIds, k),
+            label: '',
             sourceType: 'leiden',
             colorHex: rgbNormalizedToHex(r, g, bl),
             colorRgb: [r, g, bl],
@@ -314,6 +314,13 @@ export class BarnesHutWorkerDriver implements ISimulationDriver {
           });
         }
         ds.clusters = nextClusters;
+        {
+          const semanticLabels = labelLeidenClusters(ds.nodes, b.nodeClusterIds, ds.clusters.length);
+          for (let k = 0; k < ds.clusters.length; k++) {
+            const cl = ds.clusters[k];
+            if (cl && semanticLabels[k]) cl.label = semanticLabels[k]!;
+          }
+        }
         this.callbacks.onCommunitiesReady?.(ds, msg.modularityQ);
         break;
       }

@@ -125,7 +125,7 @@ export function indiceMaestroToGraphDataset(input: unknown, fileName = 'indice-m
 
   const normalizedNodes: Array<Record<string, unknown>> = [];
   const registryIds: string[] = [];
-  const meta: Array<{ registro?: string; subtipo?: string; words?: number }> = [];
+  const meta: Array<{ registro?: string; subtipo?: string; words?: number; concepts?: string[] }> = [];
 
   for (let i = 0; i < rawNodes.length; i++) {
     const rn = rawNodes[i] ?? {};
@@ -135,13 +135,15 @@ export function indiceMaestroToGraphDataset(input: unknown, fileName = 'indice-m
     const keywords = stringList(rn.palabras_clave);
     const temaTag = clean(rn.tema_principal);
     const mergedTags = Array.from(new Set([...tags, ...keywords, ...(temaTag ? [temaTag] : [])]));
+    const concepts = stringList(rn.concepts);
     const words = [rn.palabras, rn.words, rn.word_count].find((w) => typeof w === 'number' && Number.isFinite(w));
     registryIds.push(registryId);
-    const m: { registro?: string; subtipo?: string; words?: number } = {};
+    const m: { registro?: string; subtipo?: string; words?: number; concepts?: string[] } = {};
     const registro = clean(rn.registro);
     const subtipo = clean(rn.subtipo);
     if (registro) m.registro = registro;
     if (subtipo) m.subtipo = subtipo;
+    if (concepts.length > 0) m.concepts = concepts;
     if (typeof words === 'number') m.words = words;
     meta.push(m);
     normalizedNodes.push({
@@ -233,6 +235,7 @@ export function indiceMaestroToGraphDataset(input: unknown, fileName = 'indice-m
     node.registryId = registryIds[i];
     if (m?.registro) node.registro = m.registro;
     if (m?.subtipo) node.subtipo = m.subtipo;
+    if (m?.concepts) node.concepts = m.concepts;
     if (m?.words !== undefined) {
       node.infoDensity = Math.max(0, Math.min(1, Math.log1p(m.words) / Math.log1p(8000)));
       ds.buffers.nodeInfoDensity[i] = node.infoDensity;

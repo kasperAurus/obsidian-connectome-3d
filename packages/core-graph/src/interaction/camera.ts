@@ -19,6 +19,8 @@ export interface OrbitControllerOptions {
   minDistance?: number;
   maxDistance?: number;
   callbacks?: OrbitControllerCallbacks;
+  /** Se invoca cuando el usuario navega manualmente (puntero, rueda, teclado). */
+  onUserInput?: () => void;
 }
 
 interface FlyAnimation {
@@ -51,6 +53,7 @@ export class InternalOrbitController {
   private readonly minDistance: number;
   private readonly maxDistance: number;
   private readonly callbacks: OrbitControllerCallbacks;
+  private readonly onUserInput: (() => void) | undefined;
 
   private theta = 0.62;
   private phi = 1.26;
@@ -91,6 +94,7 @@ export class InternalOrbitController {
     this.minDistance = options.minDistance ?? 1.2;
     this.maxDistance = options.maxDistance ?? 2000;
     this.callbacks = options.callbacks ?? {};
+    this.onUserInput = options.onUserInput;
 
     if (!this.keyboardScope.hasAttribute('tabindex')) {
       this.keyboardScope.setAttribute('tabindex', '0');
@@ -108,12 +112,33 @@ export class InternalOrbitController {
   }
 
   public reset(radius = 260): void {
+    this.frameTo(0, 0, 0, radius);
+  }
+
+  /**
+   * Encuadre global: orienta la cámara a los ángulos por defecto y anima
+   * el objetivo y la distancia hacia el encuadre indicado.
+   */
+  public frameTo(x: number, y: number, z: number, radius: number): void {
     this.flyAnim = null;
     this.targetTheta = 0.62;
     this.targetPhi = 1.26;
-    this.targetRadius = radius;
-    this.desiredTarget.fill(0);
+    this.targetRadius = Math.max(this.minDistance, radius);
+    this.desiredTarget[0] = x;
+    this.desiredTarget[1] = y;
+    this.desiredTarget[2] = z;
     this.markMoving();
+  }
+
+  /** Coloca la cámara directamente (sin animación) en el encuadre indicado. */
+  public snapTo(x: number, y: number, z: number, radius: number): void {
+    this.frameTo(x, y, z, radius);
+    this.theta = this.targetTheta;
+    this.phi = this.targetPhi;
+    this.radius = this.targetRadius;
+    this.target[0] = x;
+    this.target[1] = y;
+    this.target[2] = z;
   }
 
   public flyTo(x: number, y: number, z: number, dist = 16, durationMs = 600): void {
@@ -294,6 +319,7 @@ export class InternalOrbitController {
   }
 
   private readonly onPointerDown = (e: PointerEvent): void => {
+    this.onUserInput?.();
     // No interferir con el gesto de borde izquierdo nativo del drawer de Obsidian en iOS
     if (e.pointerType === 'touch' && e.clientX <= this.iosLeftEdgeGuardPx) {
       return;
@@ -396,6 +422,7 @@ export class InternalOrbitController {
   };
 
   private readonly onWheel = (e: WheelEvent): void => {
+    this.onUserInput?.();
     e.preventDefault();
     this.applyZoom(Math.exp(e.deltaY * 0.00125));
   };
@@ -408,6 +435,7 @@ export class InternalOrbitController {
   };
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
+    this.onUserInput?.();
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
       return;

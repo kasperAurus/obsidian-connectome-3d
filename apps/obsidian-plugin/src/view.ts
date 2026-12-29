@@ -1093,7 +1093,7 @@ export class ConnectomeGraphView extends ItemView {
 
     const resetBtn = rightGroup.createEl('button', { cls: 'c3d-hud-btn c3d-icon-only', text: '↺' });
     resetBtn.setAttribute('aria-label', 'Vista global');
-    this.registerDomEvent(resetBtn, 'click', () => this.engine?.resetCamera(260));
+    this.registerDomEvent(resetBtn, 'click', () => this.engine?.resetCamera());
 
     this.gearBtnEl = rightGroup.createEl('button', { cls: 'c3d-hud-btn' });
     this.gearBtnEl.createSpan({ text: '⚙' });

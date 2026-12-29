@@ -77,6 +77,8 @@ export interface GraphNode {
   hostRef?: string;
   domain?: string;
   tags?: string[];
+  /** Conceptos semánticos asociados (p. ej. desde el campo concepts del índice maestro); usados para nombrar comunidades. */
+  concepts?: string[];
   degree: number;
   isPinned?: boolean;
   isHub?: boolean;

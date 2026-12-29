@@ -269,17 +269,31 @@ class SandboxApp {
       return;
     }
     bar.classList.add('visible');
-    bar.innerHTML = '<span class="crumb-sep">Ruta:</span>';
-    items.forEach((idx, i) => {
+    bar.innerHTML = '<span class="crumb-sep crumb-prefix">Ruta:</span>';
+    // Truncado central inteligente: conserva el inicio y el nodo activo legibles.
+    const MAX_CRUMBS = 4;
+    const shown: Array<number | null> =
+      items.length > MAX_CRUMBS ? [items[0]!, null, ...items.slice(items.length - (MAX_CRUMBS - 1))] : [...items];
+    shown.forEach((idx, i) => {
       if (i > 0) {
         const sep = document.createElement('span');
         sep.className = 'crumb-sep';
         sep.textContent = '›';
         bar.appendChild(sep);
       }
+      if (idx === null) {
+        const gap = document.createElement('span');
+        gap.className = 'crumb-sep crumb-ellipsis';
+        gap.textContent = '…';
+        gap.title = `${items.length - MAX_CRUMBS} pasos intermedios`;
+        bar.appendChild(gap);
+        return;
+      }
       const btn = document.createElement('button');
-      btn.className = 'crumb-btn' + (idx === this.selectedIndex ? ' current' : '');
+      const isCurrent = idx === this.selectedIndex;
+      btn.className = 'crumb-btn' + (isCurrent ? ' current' : '') + (i === 0 ? ' crumb-first' : '');
       btn.textContent = this.dataset?.nodes[idx]?.label ?? `#${idx}`;
+      btn.title = btn.textContent;
       btn.addEventListener('click', () => {
         this.engine.selectNode(idx, false);
         this.engine.flyToNode(idx, 16);
@@ -296,7 +310,7 @@ class SandboxApp {
       return;
     }
     bar.classList.add('visible');
-    bar.innerHTML = '<span style="color:#38bdf8;font-weight:700">A→B:</span>';
+    bar.innerHTML = '<span class="crumb-prefix" style="color:#38bdf8;font-weight:700">A→B:</span>';
     nodes.forEach((idx, i) => {
       if (i > 0) {
         const sep = document.createElement('span');
@@ -591,7 +605,7 @@ class SandboxApp {
 
     btnPanel.addEventListener('click', () => togglePanel());
     byId<HTMLElement>('sheet-handle').addEventListener('click', () => togglePanel(false));
-    byId<HTMLButtonElement>('btn-reset').addEventListener('click', () => this.engine.resetCamera(260));
+    byId<HTMLButtonElement>('btn-reset').addEventListener('click', () => this.engine.resetCamera());
     byId<HTMLButtonElement>('btn-search').addEventListener('click', () => this.toggleSearch(true));
 
     byId<HTMLButtonElement>('btn-quick-lens').addEventListener('click', () => {

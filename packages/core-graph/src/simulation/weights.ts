@@ -1,3 +1,5 @@
+import { computeSemanticClusterLabels, type ClusterLabelNode } from './semantic-labels';
+
 import {
   EdgeDirection,
   EdgeKindFlag,
@@ -379,67 +381,28 @@ export function computeBridgeScores(
   }
 }
 
-const DOMAIN_PRETTY_LABELS: Record<string, string> = {
-  ingenieria_software: 'Ingeniería',
-  ia_modelos: 'IA y Modelos',
-  grafos_3d: 'Grafos 3D',
-  ciencia_salud: 'Ciencia y Salud',
-  neurociencia_cognicion: 'Neurociencia',
-  negocios_finanzas: 'Negocios',
-  diseno_creatividad: 'Diseño',
-  educacion_estudio: 'Estudio',
-  productividad_sistemas: 'Sistemas PKM',
-  escritura_comunicacion: 'Escritura',
-  vida_practica: 'Vida Práctica',
-  referencia_general: 'Referencia',
-};
-
 /**
  * Deriva una etiqueta legible para una comunidad emergente de Leiden (`L1..Lk`)
- * a partir del dominio o hub dominante real de sus miembros (sin alterar la topología).
+ * a partir de los concepts y etiquetas semánticas de sus miembros (TF-IDF por comunidad).
+ * Para etiquetar todas las comunidades con desambiguación entre ellas usar
+ * `labelLeidenClusters`.
  */
 export function deriveSemanticClusterLabel(
-  nodes: ReadonlyArray<{ domain?: string; label: string; degree: number }>,
+  nodes: ReadonlyArray<ClusterLabelNode>,
   clusterIds: Uint32Array,
   clusterIdx: number,
 ): string {
-  const domCounts = new Map<string, number>();
-  let topHubLabel = '';
-  let topHubDeg = -1;
-  let total = 0;
+  let count = clusterIdx + 1;
+  for (let i = 0; i < clusterIds.length; i++) count = Math.max(count, clusterIds[i]! + 1);
+  const labels = computeSemanticClusterLabels(nodes, clusterIds, count);
+  return labels[clusterIdx] ?? `Campo L${clusterIdx + 1}`;
+}
 
-  for (let i = 0; i < nodes.length; i++) {
-    if (clusterIds[i] !== clusterIdx) continue;
-    const n = nodes[i]!;
-    total++;
-    const dom = n.domain?.trim();
-    if (dom && dom !== 'Raíz' && dom !== 'Futuros [[?]]' && dom !== 'referencia_general') {
-      domCounts.set(dom, (domCounts.get(dom) ?? 0) + 1);
-    }
-    if (n.degree > topHubDeg && !n.label.startsWith('chat_')) {
-      topHubDeg = n.degree;
-      topHubLabel = n.label;
-    }
-  }
-
-  let bestDom = '';
-  let bestDomCnt = 0;
-  domCounts.forEach((cnt, dom) => {
-    if (cnt > bestDomCnt) {
-      bestDomCnt = cnt;
-      bestDom = dom;
-    }
-  });
-
-  if (bestDom && bestDomCnt >= Math.max(2, total * 0.22)) {
-    const pretty =
-      DOMAIN_PRETTY_LABELS[bestDom] ??
-      bestDom.replace(/^\d+[-_]/, '').replace(/[_-]+/g, ' ').slice(0, 18);
-    return `L${clusterIdx + 1} · ${pretty}`;
-  }
-  if (topHubLabel) {
-    const clean = topHubLabel.replace(/^(MOC - |Proyecto - |Síntesis - )/, '').slice(0, 18);
-    return `L${clusterIdx + 1} · ${clean}`;
-  }
-  return `Campo L${clusterIdx + 1}`;
+/** Etiqueta todas las comunidades Leiden de una vez (nombres distintos cuando es posible). */
+export function labelLeidenClusters(
+  nodes: ReadonlyArray<ClusterLabelNode>,
+  clusterIds: Uint32Array,
+  clusterCount: number,
+): string[] {
+  return computeSemanticClusterLabels(nodes, clusterIds, clusterCount);
 }

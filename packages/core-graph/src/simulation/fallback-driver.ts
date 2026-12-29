@@ -20,7 +20,7 @@ import { computeOklchPalette } from './oklch';
 import {
   buildCsrAndMasses,
   computeBridgeScores,
-  deriveSemanticClusterLabel,
+  labelLeidenClusters,
   type RealAndFullCsr,
 } from './weights';
 
@@ -192,7 +192,7 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
       clusters.push({
         index: k,
         id: `leiden:${k}`,
-        label: deriveSemanticClusterLabel(dataset.nodes, b.nodeClusterIds, k),
+        label: '',
         sourceType: 'leiden',
         colorHex: rgbNormalizedToHex(r, g, bl),
         colorRgb: [r, g, bl],
@@ -208,7 +208,14 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
         roiSelected: false,
       });
     }
-    dataset.clusters = clusters;
+        dataset.clusters = clusters;
+    {
+      const semanticLabels = labelLeidenClusters(dataset.nodes, b.nodeClusterIds,     dataset.clusters.length);
+      for (let k = 0; k <     dataset.clusters.length; k++) {
+        const cl =     dataset.clusters[k];
+        if (cl && semanticLabels[k]) cl.label = semanticLabels[k]!;
+      }
+    }
 
     this.simState = {
       nodeCount: b.nodeCount,
@@ -434,7 +441,7 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
       clusters.push({
         index: k,
         id: `leiden:${k}`,
-        label: deriveSemanticClusterLabel(ds.nodes, b.nodeClusterIds, k),
+        label: '',
         sourceType: 'leiden',
         colorHex: rgbNormalizedToHex(r, g, bl),
         colorRgb: [r, g, bl],
@@ -450,7 +457,14 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
         roiSelected: prev?.roiSelected ?? false,
       });
     }
-    ds.clusters = clusters;
+        ds.clusters = clusters;
+    {
+      const semanticLabels = labelLeidenClusters(ds.nodes, b.nodeClusterIds,     ds.clusters.length);
+      for (let k = 0; k <     ds.clusters.length; k++) {
+        const cl =     ds.clusters[k];
+        if (cl && semanticLabels[k]) cl.label = semanticLabels[k]!;
+      }
+    }
 
     this.simState.countL1 = split.countL1;
     this.simState.countL0 = leiden.countL0;
