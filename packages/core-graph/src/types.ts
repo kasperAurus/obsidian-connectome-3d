@@ -16,7 +16,7 @@ export type ClusterSourceType = 'folder' | 'tag' | 'semantic' | 'leiden' | 'mixe
 
 export type FocusMode = 'global' | 'sphere' | 'neighborhood';
 
-export type LensMode = 'topics' | 'recency' | 'bridges' | 'density';
+export type LensMode = 'topics' | 'recency' | 'bridges' | 'density' | 'classes';
 
 export type SphereStyle = 0 | 1 | 2 | 3 | 4;
 
@@ -48,6 +48,7 @@ export const EdgeKindFlag = {
   SEMANTIC: 1 << 3,
   BIDIRECTIONAL: 1 << 4,
   FUTURE_LINK: 1 << 5,
+  TYPED_PREDICATE: 1 << 6,
 } as const;
 
 /** Dirección de arista vista desde un nodo en CSR (`csrDir`). */
@@ -75,6 +76,14 @@ export interface GraphNode {
   recency?: number;
   infoDensity?: number;
   bridgeScore?: number;
+  ontologyClass?: string;
+  classIndex?: number;
+  subtipo?: string;
+  registro?: string;
+  sourceId?: string;
+  sourceSha256?: string;
+  typedOutgoing?: Array<{ predicate: string; targetId: string; targetLabel: string }>;
+  typedIncoming?: Array<{ predicate: string; sourceId: string; sourceLabel: string }>;
 }
 
 /** Metadatos fríos de una arista (los extremos en runtime viven en Uint32Array). */
@@ -84,6 +93,7 @@ export interface GraphEdge {
   targetIndex: number;
   weight: number;
   kindFlags: number;
+  predicate?: string;
 }
 
 /** Campo asociativo / comunidad emergente (`c_k`) que agrupa neuronas relacionadas. */
@@ -128,6 +138,7 @@ export interface GraphSimulationBuffers {
   nodeRadii: Float32Array;
   nodeFlags: Uint8Array;
   nodeAuxFlags: Uint8Array;
+  nodeClassIds: Uint8Array;
 
   // Atributos analíticos y físicos v4/v5 (0..1 salvo masses)
   nodeMasses: Float32Array;
@@ -158,6 +169,13 @@ export interface GraphDataset {
   buffers: GraphSimulationBuffers;
   csr?: CsrAdjacency;
   generatedAt: number;
+  ontologyVersion?: number;
+  indiceMeta?: {
+    schemaVersion?: string | number;
+    generatedAt?: string;
+    nodeCount?: number;
+    edgeCount?: number;
+  };
 }
 
 export interface CameraState {
@@ -183,6 +201,8 @@ export interface GraphFilterState {
   maxVisibleLabels: number;
   showSynapticPulses: boolean;
   lensMode?: LensMode;
+  enabledClasses?: string[] | null;
+  enabledPredicates?: string[] | null;
   roiMode?: boolean;
   roiClusterIndices?: number[];
   radarMode?: boolean;
@@ -353,11 +373,11 @@ export interface ISimulationDriver {
 }
 
 export const DEFAULT_TOPOLOGY_CONFIG: TopologySimConfig = {
-  ka: 1.0,
-  kr: 22.0,
+  ka: 0.20,
+  kr: 43.0,
   epsR: 1.8,
   kg: 0.18,
-  gamma1: 0.75,
+  gamma1: 1.60,
   gamma0: 1.60,
   thetaHot: 1.05,
   thetaCold: 0.75,
@@ -391,6 +411,8 @@ export const DEFAULT_FILTER_STATE: GraphFilterState = {
   maxVisibleLabels: 30,
   showSynapticPulses: true,
   lensMode: 'topics',
+  enabledClasses: null,
+  enabledPredicates: null,
   roiMode: false,
   roiClusterIndices: [],
   radarMode: false,

@@ -32,6 +32,7 @@ export interface ConnectomePluginSettings {
   gamma1: number;
   thetaCold: number;
   ktax: number;
+  workerTimeoutMs: number;
 }
 
 export const DEFAULT_CONNECTOME_SETTINGS: ConnectomePluginSettings = {
@@ -55,11 +56,12 @@ export const DEFAULT_CONNECTOME_SETTINGS: ConnectomePluginSettings = {
   focusHops: 1,
   syncActiveNote: true,
   hideSources: false,
-  ka: 1.0,
-  kr: 22.0,
-  gamma1: 0.75,
+  ka: 0.20,
+  kr: 43.0,
+  gamma1: 1.60,
   thetaCold: 0.75,
   ktax: 0.0,
+  workerTimeoutMs: 0,
 };
 
 export default class ConnectomeGraphPlugin extends Plugin {

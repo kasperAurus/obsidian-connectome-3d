@@ -128,6 +128,8 @@ void main() {
     lensAlphaScale = isCross ? 1.85 : 0.16;
   } else if (uLensMode == 3) {
     baseCol = mix(densityColor(aLens.z), densityColor(aLens.w), aT);
+  } else if (uLensMode == 4) {
+    baseCol = mix(col0, col1, aT);
   }
 
   vPulseDir = 0.0;
@@ -274,6 +276,7 @@ void main() {
   if (uLensMode == 1) col = recencyColor(aState.y);
   else if (uLensMode == 2) col = bridgeColor(aState.z, col);
   else if (uLensMode == 3) col = densityColor(aState.w);
+  else if (uLensMode == 4) col = uClusterColor[cid];
   if (foc > 3.5) col = vec3(0.35, 0.96, 1.0);
 
   vColor = col;
@@ -433,6 +436,7 @@ void main() {
   if (uLensMode == 1) col = recencyColor(aState.y);
   else if (uLensMode == 2) col = bridgeColor(aState.z, col);
   else if (uLensMode == 3) col = densityColor(aState.w);
+  else if (uLensMode == 4) col = uClusterColor[cid];
   if (foc > 3.5) col = vec3(0.35, 0.96, 1.0);
 
   vUv = aCorner;

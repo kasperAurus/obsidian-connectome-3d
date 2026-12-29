@@ -274,24 +274,35 @@ function main() {
   for (const c of rawConversations) {
     const classMeta = CLASS_BY_ID.get(c.clase) ?? CLASS_TAXONOMY[CLASS_TAXONOMY.length - 1];
     const mocTitle = `MOC — ${classMeta.label}`;
-    const relPath = path.posix.join(classMeta.folder, `${c.noteTitle}.md`);
+    const createdIso = formatDateIso(c.createTime);
+    const relPath = path.posix.join('90_Fuentes', 'chat', createdIso.slice(0, 4), createdIso.slice(5, 7), `${c.noteTitle}.md`);
 
     const yamlLines = [
       '---',
-      'schema: neurona.v1',
+      'schema_version: 2',
+      `id: ${escapeYaml(`src_${c.id.replace(/[^a-z0-9_]/gi, '_').toLowerCase().slice(0, 40)}`)}`,
+      'class: source',
+      'subtipo: chat_export',
+      'registro: conversacion',
+      `title: ${escapeYaml(c.noteTitle)}`,
       `source_id: ${escapeYaml(c.id)}`,
-      'source: chatgpt-export',
-      'kind: conversacion',
-      `clase: ${c.clase}`,
-      ...(c.secondaryClase ? [`secondary_clase: ${c.secondaryClase}`] : []),
+      `source_sha256: ${c.sourceHash.length === 64 ? c.sourceHash : c.sourceHash.padEnd(64, '0').slice(0, 64)}`,
       `created: ${formatDateIso(c.createTime)}`,
       `updated: ${formatDateIso(c.updateTime)}`,
-      `messages: ${c.messageCount}`,
-      `words: ${c.wordCount}`,
-      `info_density: ${c.infoDensity}`,
-      ...(c.modelSlug ? [`model: ${escapeYaml(c.modelSlug)}`] : []),
+      `word_count: ${c.wordCount}`,
       'tags:',
-      ...c.tags.map((t) => `  - ${t}`),
+      '  - dom/referencia_general',
+      '  - fmt/consulta',
+      '  - reg/conversacion',
+      'tag_candidates: []',
+      'parent: []',
+      'concepts: []',
+      'entities: []',
+      'project: []',
+      'related: []',
+      'sources: []',
+      'continues: []',
+      'contradicts: []',
       '---',
       '',
     ];
@@ -416,18 +427,21 @@ function main() {
     if (members.length === 0) continue;
 
     const mocTitle = `MOC — ${cls.label}`;
-    const relPath = path.posix.join('00-MOCs', `${mocTitle}.md`);
+    const relPath = path.posix.join('10_MOCs', `${mocTitle}.md`);
     const topMembers = members.slice(0, 28);
     const mdLines = [
       '---',
-      'schema: neurona.v1',
+      'schema_version: 2',
+      `id: "moc_${cls.id.replace(/-/g, '_')}"`,
+      'class: moc',
+      `title: ${escapeYaml(mocTitle)}`,
       `source_id: "moc:${cls.id}"`,
-      'source: chatgpt-export',
-      'kind: moc-clase',
-      `clase: ${cls.id}`,
+      `source_sha256: ${sha256Hex(mocTitle + cls.id)}`,
+      'created: 2025-01-01',
+      'updated: 2025-01-01',
       'tags:',
-      `  - clase/${cls.id}`,
-      '  - tipo/moc',
+      '  - dom/referencia_general',
+      '  - fmt/mapa',
       '---',
       '',
       `# ${mocTitle}`,
@@ -496,7 +510,7 @@ function main() {
   // 3c. Notas Concept Hub transversales (00-Conceptos/)
   for (const hub of conceptHubs) {
     const hubTitle = hubTitleByTerm.get(hub.term);
-    const relPath = path.posix.join('00-Conceptos', `${hubTitle}.md`);
+    const relPath = path.posix.join('20_Conceptos', `${hubTitle}.md`);
     const linked = rawConversations.filter((c) => c.matchedHubs.includes(hub.term)).slice(0, 30);
     if (linked.length < 3) continue;
 
@@ -507,14 +521,17 @@ function main() {
 
     const mdLines = [
       '---',
-      'schema: neurona.v1',
+      'schema_version: 2',
+      `id: "con_${hub.slug.replace(/-/g, '_')}"`,
+      'class: concept',
+      `title: ${escapeYaml(hubTitle)}`,
       `source_id: "hub:${hub.slug}"`,
-      'source: chatgpt-export',
-      'kind: concepto-hub',
-      `clase: ${domClase}`,
+      `source_sha256: ${sha256Hex(hubTitle + hub.slug)}`,
+      'created: 2025-01-01',
+      'updated: 2025-01-01',
       'tags:',
-      `  - tema/${hub.slug}`,
-      '  - tipo/concepto-hub',
+      '  - dom/referencia_general',
+      '  - fmt/concepto',
       '---',
       '',
       `# ${hubTitle}`,

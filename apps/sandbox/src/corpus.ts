@@ -13,6 +13,7 @@ import {
   type GraphEdge,
   type GraphNode,
   type RawPairSignal,
+  classIndexOf,
 } from '@core-graph';
 
 const TOPIC_NAMES = [
@@ -101,6 +102,7 @@ export function generateOrganicCorpus(totalNodes: number, seed = 202650): GraphD
       label = `${NOTE_PREFIXES[(i + 2) % NOTE_PREFIXES.length]!} ${topicName} ${i + 1}`;
     }
 
+    const ontologyClass = inferSandboxClass(label, isHub);
     nodes.push({
       index: i,
       id: `note:${i + 1}`,
@@ -112,6 +114,8 @@ export function generateOrganicCorpus(totalNodes: number, seed = 202650): GraphD
       isHub,
       recency: recency[i],
       infoDensity: infoDensity[i],
+      ontologyClass,
+      classIndex: classIndexOf(ontologyClass),
     });
   }
 
@@ -142,6 +146,8 @@ export function generateOrganicCorpus(totalNodes: number, seed = 202650): GraphD
       isFuture: true,
       recency: 0.92,
       infoDensity: 0.08,
+      ontologyClass: 'concept',
+      classIndex: 7,
     });
   }
 
@@ -253,6 +259,7 @@ export function generateOrganicCorpus(totalNodes: number, seed = 202650): GraphD
 
   for (let i = 0; i < totalNodes; i++) {
     buffers.nodeClusterIds[i] = nodes[i]!.clusterId;
+    buffers.nodeClassIds[i] = nodes[i]!.classIndex ?? 7;
   }
 
   const edges: GraphEdge[] = new Array(sparsified.length);
@@ -448,6 +455,8 @@ export function injectIncrementalNotes(
       isBridge: (extraFlags[k]! & NodeFlag.BRIDGE) !== 0,
       recency: extraRec[k],
       infoDensity: extraInfo[k],
+      ontologyClass: 'concept',
+      classIndex: 1,
     });
   }
 
@@ -468,6 +477,8 @@ export function injectIncrementalNotes(
 
   buffers.nodeClusterIds.set(oldB.nodeClusterIds, 0);
   buffers.nodeClusterIds.set(extraCluster, oldN);
+  if (oldB.nodeClassIds) buffers.nodeClassIds.set(oldB.nodeClassIds, 0);
+  for (let i = oldN; i < newN; i++) buffers.nodeClassIds[i] = 1;
 
   buffers.nodeClusterL0.set(oldB.nodeClusterL0, 0);
   buffers.nodeInfoDensity.set(oldB.nodeInfoDensity, 0);
@@ -624,6 +635,8 @@ export function parseJsonGraphDataset(rawText: string, fileName: string): GraphD
       isFuture: isFut,
       recency: recency[i],
       infoDensity: infoDensity[i],
+      ontologyClass: typeof (rn as { class?: string }).class === 'string' ? (rn as { class?: string }).class : undefined,
+      classIndex: classIndexOf((rn as { class?: string }).class),
     });
   }
 
@@ -661,6 +674,9 @@ export function parseJsonGraphDataset(rawText: string, fileName: string): GraphD
   buffers.nodeAuxFlags.set(nodeAuxFlags);
   buffers.nodeInfoDensity.set(infoDensity);
   buffers.nodeRecency.set(recency);
+  for (let i = 0; i < N; i++) {
+    buffers.nodeClassIds[i] = nodes[i]!.classIndex ?? 7;
+  }
 
   for (let e = 0; e < edges.length; e++) {
     const edge = edges[e]!;
@@ -739,4 +755,14 @@ export function parseJsonGraphDataset(rawText: string, fileName: string): GraphD
     csr: csrData.full,
     generatedAt: Date.now(),
   };
+}
+
+function inferSandboxClass(label: string, isHub: boolean): string {
+  if (isHub || label.startsWith('MOC')) return 'moc';
+  if (label.startsWith('Concepto') || label.startsWith('Patrón')) return 'concept';
+  if (label.startsWith('Modelo')) return 'entity';
+  if (label.startsWith('Guía')) return 'project';
+  if (label.startsWith('Síntesis') || label.startsWith('Tesis')) return 'synthesis';
+  if (label.startsWith('Semilla')) return 'escrito';
+  return 'source';
 }

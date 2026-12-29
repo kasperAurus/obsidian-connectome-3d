@@ -13,6 +13,8 @@
     "build:plugin": "npm run build --workspace=@connectome/obsidian-plugin",
     "dev:plugin": "npm run dev --workspace=@connectome/obsidian-plugin",
     "typecheck": "tsc -p packages/core-graph/tsconfig.json --noEmit && tsc -p apps/obsidian-plugin/tsconfig.json --noEmit && tsc -p apps/sandbox/tsconfig.json --noEmit",
+    "test": "node --test tests/phase1.test.mjs && node tests/run-ts.mjs",
+    "build": "npm run typecheck && npm run build:plugin && npm run build:sandbox",
     "clean": "node -e \"const fs=require('node:fs');for(const p of ['apps/obsidian-plugin/main.js','apps/obsidian-plugin/main.js.map','apps/sandbox/dist','packages/core-graph/dist'])fs.rmSync(p,{recursive:true,force:true});\""
   },
   "devDependencies": {

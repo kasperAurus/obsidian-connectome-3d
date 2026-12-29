@@ -34,12 +34,13 @@ const SPHERE_STYLES: ReadonlyArray<{
   { id: 4, short: 'Mate', name: 'Esfera mate', iconBg: '#38bdf8' },
 ];
 
-const LENS_ORDER: readonly LensMode[] = ['topics', 'recency', 'bridges', 'density'];
+const LENS_ORDER: readonly LensMode[] = ['topics', 'recency', 'bridges', 'density', 'classes'];
 const LENS_LABELS: Record<LensMode, string> = {
   topics: 'Temas',
   recency: 'Recencia',
   bridges: 'Puentes',
   density: 'Densidad',
+  classes: 'Clases',
 };
 
 function byId<T extends HTMLElement>(id: string): T {
@@ -394,6 +395,8 @@ class SandboxApp {
       bar.innerHTML = `<span>Antigua</span><span class="grad-chip" style="background:linear-gradient(90deg,#3d38b8,#2eb8db,#ffa329,#fff5d6)"></span><span>Reciente</span>`;
     } else if (lens === 'bridges') {
       bar.innerHTML = `<span>Intrazona</span><span class="grad-chip" style="background:linear-gradient(90deg,#293347,#facc15)"></span><span>Bisagra</span>`;
+    } else if (lens === 'classes') {
+      bar.innerHTML = `<span>Clases / Origen</span><span class="grad-chip" style="background:linear-gradient(90deg,#facc15,#38bdf8,#a855f7,#f97316,#2dd4bf,#f43f5e,#94a3b8)"></span><span>7 clases</span>`;
     } else {
       bar.innerHTML = `<span>Semilla</span><span class="grad-chip" style="background:linear-gradient(90deg,#3d8fbd,#33d69e,#fac73d)"></span><span>MOC / Densa</span>`;
     }

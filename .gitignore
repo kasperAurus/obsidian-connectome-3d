@@ -13,7 +13,9 @@ pipeline-output/
 privacy-report.json
 manifest.v1.json
 indice.json
+!tests/fixtures/**/indice.json
 .DS_Store
 *.log
+tests/.tmp/
 .env
 .env.local

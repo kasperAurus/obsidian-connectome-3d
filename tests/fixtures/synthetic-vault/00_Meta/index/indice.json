@@ -1,0 +1,44 @@
+{
+  "schema_version": 2,
+  "generated_at": "2026-01-06T00:00:00.000Z",
+  "node_count": 7,
+  "edge_count": 8,
+  "nodes": [
+    {
+      "id": "moc_escritura",
+      "label": "MOC - Escritura",
+      "class": "moc"
+    },
+    {
+      "id": "con_conectoma",
+      "label": "Concepto Conectoma",
+      "class": "concept"
+    },
+    {
+      "id": "ent_youtube",
+      "label": "Entidad YouTube",
+      "class": "entity"
+    },
+    {
+      "id": "prj_visualizacion",
+      "label": "Proyecto Visualizacion",
+      "class": "project"
+    },
+    {
+      "id": "syn_grafo",
+      "label": "Sintesis Grafo",
+      "class": "synthesis"
+    },
+    {
+      "id": "esc_nocturno",
+      "label": "Escrito Nocturno",
+      "class": "escrito"
+    },
+    {
+      "id": "src_demo_grafos",
+      "label": "Fuente Demo Grafos",
+      "class": "source"
+    }
+  ],
+  "edges": []
+}

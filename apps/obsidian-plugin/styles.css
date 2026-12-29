@@ -57,9 +57,9 @@
 
 .c3d-topbar {
   position: absolute;
-  top: 8px;
-  left: 8px;
-  right: 8px;
+  top: calc(8px + env(safe-area-inset-top, 0px));
+  left: calc(8px + env(safe-area-inset-left, 0px));
+  right: calc(8px + env(safe-area-inset-right, 0px));
   z-index: 20;
   display: flex;
   align-items: center;
@@ -241,8 +241,8 @@
 
 .c3d-bottom-left {
   position: absolute;
-  left: 10px;
-  bottom: 10px;
+  left: calc(10px + env(safe-area-inset-left, 0px));
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
   z-index: 16;
   display: flex;
   align-items: center;
@@ -307,8 +307,8 @@
 
 .c3d-node-card {
   position: absolute;
-  left: 10px;
-  bottom: 48px;
+  left: calc(10px + env(safe-area-inset-left, 0px));
+  bottom: calc(48px + env(safe-area-inset-bottom, 0px));
   z-index: 19;
   width: 300px;
   max-width: calc(100% - 20px);
@@ -443,9 +443,9 @@
 
 .c3d-drawer {
   position: absolute;
-  top: 46px;
-  right: 8px;
-  bottom: 10px;
+  top: calc(46px + env(safe-area-inset-top, 0px));
+  right: calc(8px + env(safe-area-inset-right, 0px));
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
   width: 316px;
   max-width: calc(100% - 16px);
   z-index: 22;
@@ -963,9 +963,9 @@
 @container (max-width: 680px) {
   .c3d-drawer {
     top: auto;
-    left: 8px;
-    right: 8px;
-    bottom: 8px;
+    left: calc(8px + env(safe-area-inset-left, 0px));
+    right: calc(8px + env(safe-area-inset-right, 0px));
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
     width: auto;
     height: 50%;
     max-height: 54%;
@@ -982,6 +982,21 @@
 
   .c3d-hide-xs {
     display: none;
+  }
+
+  .c3d-hud-btn,
+  .c3d-icon-only,
+  .c3d-seg-btn,
+  .c3d-btn,
+  .c3d-toggle-btn,
+  .c3d-tab-btn,
+  .c3d-icon-close {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .c3d-hud-btn {
+    height: 44px;
   }
 
   .c3d-sub-bars {

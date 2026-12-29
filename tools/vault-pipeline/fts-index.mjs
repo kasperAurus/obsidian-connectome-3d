@@ -21,37 +21,35 @@ export function buildSqliteFtsIndex(sqlitePath, neuronas) {
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
 
-    CREATE TABLE neuronas (
-      id TEXT PRIMARY KEY,
+    CREATE TABLE notes (
+      uid TEXT PRIMARY KEY,
+      class TEXT NOT NULL,
       title TEXT NOT NULL,
-      slug TEXT NOT NULL,
-      kind TEXT NOT NULL,
-      clase TEXT NOT NULL,
-      secondary_clase TEXT,
+      domain TEXT NOT NULL,
+      status TEXT NOT NULL,
+      confidence TEXT NOT NULL,
       rel_path TEXT NOT NULL,
-      tags_json TEXT NOT NULL,
+      created TEXT NOT NULL,
+      updated TEXT NOT NULL,
       word_count INTEGER NOT NULL,
-      message_count INTEGER NOT NULL,
-      info_density REAL NOT NULL,
-      create_time INTEGER NOT NULL,
-      update_time INTEGER NOT NULL,
-      has_privacy_findings INTEGER NOT NULL
+      source_sha256 TEXT NOT NULL,
+      tags_json TEXT NOT NULL
     );
 
-    CREATE TABLE relaciones (
-      source_id TEXT NOT NULL,
-      target_id TEXT NOT NULL,
-      rel_type TEXT NOT NULL,
+    CREATE TABLE edges (
+      source_uid TEXT NOT NULL,
+      target_title TEXT NOT NULL,
+      predicate TEXT NOT NULL,
       weight REAL NOT NULL
     );
-    CREATE INDEX idx_rel_source ON relaciones(source_id);
-    CREATE INDEX idx_rel_target ON relaciones(target_id);
-    CREATE INDEX idx_rel_type ON relaciones(rel_type);
+    CREATE INDEX idx_edges_src ON edges(source_uid);
+    CREATE INDEX idx_edges_pred ON edges(predicate);
 
-    CREATE VIRTUAL TABLE neuronas_fts USING fts5(
-      id UNINDEXED,
+    CREATE VIRTUAL TABLE notes_fts USING fts5(
+      uid UNINDEXED,
       title,
-      clase,
+      class,
+      domain,
       tags,
       body,
       tokenize = 'unicode61 remove_diacritics 2'
@@ -59,46 +57,44 @@ export function buildSqliteFtsIndex(sqlitePath, neuronas) {
   `);
 
   const insNode = db.prepare(`
-    INSERT INTO neuronas (
-      id, title, slug, kind, clase, secondary_clase, rel_path,
-      tags_json, word_count, message_count, info_density,
-      create_time, update_time, has_privacy_findings
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO notes (
+      uid, class, title, domain, status, confidence, rel_path,
+      created, updated, word_count, source_sha256, tags_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const insFts = db.prepare(`
-    INSERT INTO neuronas_fts (id, title, clase, tags, body)
-    VALUES (?, ?, ?, ?, ?)
+    INSERT INTO notes_fts (uid, title, class, domain, tags, body)
+    VALUES (?, ?, ?, ?, ?, ?)
   `);
 
   const insRel = db.prepare(`
-    INSERT INTO relaciones (source_id, target_id, rel_type, weight)
+    INSERT INTO edges (source_uid, target_title, predicate, weight)
     VALUES (?, ?, ?, ?)
   `);
 
   db.exec('BEGIN');
   try {
     for (const n of neuronas) {
+      const cls = n.kind === 'moc-clase' ? 'moc' : n.kind === 'concepto-hub' ? 'concept' : 'source';
       insNode.run(
         n.id,
+        cls,
         n.title,
-        n.slug,
-        n.kind,
-        n.clase,
-        n.secondaryClase ?? null,
+        n.clase ?? 'referencia_general',
+        'archived',
+        'medium',
         n.relPath,
-        JSON.stringify(n.tags),
+        '1970-01-01',
+        '1970-01-01',
         n.metrics.wordCount,
-        n.metrics.messageCount,
-        n.metrics.infoDensity,
-        n.metrics.createTime,
-        n.metrics.updateTime,
-        n.privacy.hasFindings ? 1 : 0,
+        n.sha256 ?? '',
+        JSON.stringify(n.tags),
       );
-      insFts.run(n.id, n.title, n.clase, n.tags.join(' '), n.ftsBody);
+      insFts.run(n.id, n.title, cls, n.clase ?? '', n.tags.join(' '), n.ftsBody);
 
       for (const rel of n.relations) {
-        insRel.run(n.id, rel.targetId, rel.type, rel.weight);
+        insRel.run(n.id, rel.targetTitle ?? rel.targetId, rel.type, rel.weight);
       }
     }
     db.exec('COMMIT');
