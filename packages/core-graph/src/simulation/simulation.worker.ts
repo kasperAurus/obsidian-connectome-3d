@@ -6,6 +6,7 @@ import {
 } from '../types';
 import { runTopologicalAudit } from './audit';
 import { computeHierarchicalEdgeBundling, updateClusterCentroids } from './heb';
+import { applyLeafOrbits } from './leaf-orbits';
 import { createDeterministicRng, runHierarchicalLeiden, runRecursiveLeidenSplit } from './leiden';
 import { stepLinLogPhysics, type LinLogSimulationState } from './linlog';
 import { FlatOctreePool } from './octree';
@@ -24,12 +25,17 @@ interface ActiveWorkerSim extends LinLogSimulationState {
   csrData: RealAndFullCsr;
   clusterColorsRgb: Float32Array;
   edgeControlPoints: Float32Array;
+  edgeControlPoints2: Float32Array;
   nodeRadii: Float32Array;
   nodeBridgeScore: Float32Array;
   modularityQ: number;
   seed: number;
   paused: boolean;
   sparePositionBuffer: Float32Array | null;
+  leafOrbit: number;
+  edgeBundling: number;
+  preOrbitPositions: Float32Array | null;
+  orbitsApplied: boolean;
 }
 
 let sim: ActiveWorkerSim | null = null;
@@ -75,10 +81,84 @@ function sendCommunitiesAndHeb(active: ActiveWorkerSim): void {
     ],
   );
 
+  postHeb(active);
+}
+
+function postHeb(active: ActiveWorkerSim): void {
   const hebCopy = new Float32Array(active.edgeControlPoints);
+  const hebCopy2 = new Float32Array(active.edgeControlPoints2);
   workerScope.postMessage(
-    { type: 'HEB_READY', edgeControlPoints: hebCopy },
-    [hebCopy.buffer],
+    { type: 'HEB_READY', edgeControlPoints: hebCopy, edgeControlPoints2: hebCopy2 },
+    [hebCopy.buffer, hebCopy2.buffer],
+  );
+}
+
+function runHeb(active: ActiveWorkerSim): void {
+  computeHierarchicalEdgeBundling(
+    active.edgeCount,
+    active.edgeSources,
+    active.edgeTargets,
+    active.edgeWeights,
+    active.edgeKindFlags,
+    active.positions,
+    active.clusterL1,
+    active.clusterL0,
+    active.centroidsL1,
+    active.centroidsL0,
+    active.vaultCenter,
+    active.edgeControlPoints,
+    { edgeBundling: active.edgeBundling, outControlPoints2: active.edgeControlPoints2 },
+  );
+}
+
+function applySettledLeafOrbits(active: ActiveWorkerSim, capturePre: boolean): void {
+  if (capturePre || !active.preOrbitPositions || active.preOrbitPositions.length !== active.positions.length) {
+    active.preOrbitPositions = new Float32Array(active.positions);
+  } else {
+    active.positions.set(active.preOrbitPositions);
+  }
+  applyLeafOrbits({
+    nodeCount: active.nodeCount,
+    positions: active.positions,
+    nodeFlags: active.nodeFlags,
+    clusterL1: active.clusterL1,
+    centroidsL1: active.centroidsL1,
+    csr: active.fullCsr,
+    edgeKindFlags: active.edgeKindFlags,
+    leafOrbit: active.leafOrbit,
+    preOrbitPositions: active.preOrbitPositions,
+  });
+  const { vaultCenter } = updateClusterCentroids(
+    active.nodeCount,
+    active.positions,
+    active.nodeFlags,
+    active.clusterL1,
+    active.clusterL0,
+    active.countL1,
+    active.countL0,
+    active.centroidsL1,
+    active.centroidsL0,
+  );
+  active.vaultCenter = vaultCenter;
+  active.orbitsApplied = true;
+}
+
+function postSettledFrame(active: ActiveWorkerSim): void {
+  const posOut = new Float32Array(active.positions);
+  const centOut = new Float32Array(active.centroidsL1);
+  const tempOut = new Float32Array(active.temperatures);
+  workerScope.postMessage(
+    {
+      type: 'FRAME_POSITIONS',
+      positions: posOut,
+      clusterCentroids: centOut,
+      temperatures: tempOut,
+      energy: 0,
+      maxDisp: 0,
+      tick: active.tick,
+      state: 'settled',
+    },
+    [posOut.buffer, centOut.buffer, tempOut.buffer],
   );
 }
 
@@ -106,6 +186,10 @@ function runTick(): void {
   if (!sim || sim.paused || sim.state === 'settled') return;
 
   const { energy, maxDisp, state } = stepLinLogPhysics(sim);
+
+  if (state === 'settled') {
+    applySettledLeafOrbits(sim, true);
+  }
 
   // Buffer ping-pong zero-copy: reutiliza `sparePositionBuffer` si el hilo principal ya lo devolvió
   const expectedLen = sim.positions.length;
@@ -139,25 +223,8 @@ function runTick(): void {
   );
 
   if (state === 'settled' || sim.tick % 8 === 0) {
-    computeHierarchicalEdgeBundling(
-      sim.edgeCount,
-      sim.edgeSources,
-      sim.edgeTargets,
-      sim.edgeWeights,
-      sim.edgeKindFlags,
-      sim.positions,
-      sim.clusterL1,
-      sim.clusterL0,
-      sim.centroidsL1,
-      sim.centroidsL0,
-      sim.vaultCenter,
-      sim.edgeControlPoints,
-    );
-    const hebOut = new Float32Array(sim.edgeControlPoints);
-    workerScope.postMessage(
-      { type: 'HEB_READY', edgeControlPoints: hebOut },
-      [hebOut.buffer],
-    );
+    runHeb(sim);
+    postHeb(sim);
   }
 
   if (state === 'settled') {
@@ -243,20 +310,7 @@ function runCommunitiesForActive(active: ActiveWorkerSim): void {
     active.nodeBridgeScore,
   );
 
-  computeHierarchicalEdgeBundling(
-    active.edgeCount,
-    active.edgeSources,
-    active.edgeTargets,
-    active.edgeWeights,
-    active.edgeKindFlags,
-    active.positions,
-    clusterL1,
-    clusterL0,
-    active.centroidsL1,
-    active.centroidsL0,
-    vaultCenter,
-    active.edgeControlPoints,
-  );
+  runHeb(active);
 }
 
 function handleInitGraph(msg: Extract<WorkerInboundMsg, { type: 'INIT_GRAPH' }>): void {
@@ -304,6 +358,7 @@ function handleInitGraph(msg: Extract<WorkerInboundMsg, { type: 'INIT_GRAPH' }>)
     edgeWeights: msg.edgeWeights,
     edgeKindFlags: msg.edgeKindFlags,
     edgeControlPoints: new Float32Array(msg.edgeCount * 3),
+    edgeControlPoints2: new Float32Array(msg.edgeCount * 3),
 
     clusterL1: new Uint32Array(msg.nodeCount),
     clusterL0: new Uint32Array(msg.nodeCount),
@@ -327,6 +382,10 @@ function handleInitGraph(msg: Extract<WorkerInboundMsg, { type: 'INIT_GRAPH' }>)
     seed,
     paused: false,
     sparePositionBuffer: null,
+    leafOrbit: msg.leafOrbit ?? 0.80,
+    edgeBundling: msg.edgeBundling ?? 0.68,
+    preOrbitPositions: null,
+    orbitsApplied: false,
   };
 
   runCommunitiesForActive(active);
@@ -409,6 +468,9 @@ function handleIncrementalUpdate(
   sim.edgeWeights = msg.edgeWeights;
   sim.edgeKindFlags = msg.edgeKindFlags;
   sim.edgeControlPoints = new Float32Array(msg.edgeCount * 3);
+  sim.edgeControlPoints2 = new Float32Array(msg.edgeCount * 3);
+  sim.preOrbitPositions = null;
+  sim.orbitsApplied = false;
   sim.fullCsr = csrData.full;
   sim.csrData = csrData;
   sim.octree = new FlatOctreePool(Math.max(4096, Math.ceil(msg.nodeCount * 2.8)));
@@ -442,6 +504,11 @@ workerScope.onmessage = (event: MessageEvent<WorkerInboundMsg>): void => {
         sim.state = 'running';
         sim.calmTicks = 0;
         sim.tick = 0;
+        sim.orbitsApplied = false;
+        if (sim.preOrbitPositions && sim.preOrbitPositions.length === sim.positions.length) {
+          sim.positions.set(sim.preOrbitPositions);
+        }
+        sim.preOrbitPositions = null;
       }
       runTick();
       break;
@@ -476,6 +543,11 @@ workerScope.onmessage = (event: MessageEvent<WorkerInboundMsg>): void => {
       sim.isIncremental = false;
       sim.state = 'running';
       sim.paused = false;
+      sim.orbitsApplied = false;
+      if (sim.preOrbitPositions && sim.preOrbitPositions.length === sim.positions.length) {
+        sim.positions.set(sim.preOrbitPositions);
+      }
+      sim.preOrbitPositions = null;
       runTick();
       break;
     }
@@ -504,6 +576,8 @@ workerScope.onmessage = (event: MessageEvent<WorkerInboundMsg>): void => {
       sim.globalSpeed = 0.8;
       sim.state = 'running';
       sim.paused = false;
+      sim.orbitsApplied = false;
+      sim.preOrbitPositions = null;
       runTick();
       break;
     }
@@ -564,7 +638,25 @@ workerScope.onmessage = (event: MessageEvent<WorkerInboundMsg>): void => {
         sim.isIncremental = false;
         sim.state = 'running';
         sim.paused = false;
+        sim.orbitsApplied = false;
+        if (sim.preOrbitPositions && sim.preOrbitPositions.length === sim.positions.length) {
+          sim.positions.set(sim.preOrbitPositions);
+        }
+        sim.preOrbitPositions = null;
         runTick();
+      }
+      break;
+    }
+
+    case 'SET_LAYOUT_VISUALS': {
+      if (!sim) return;
+      if (msg.leafOrbit !== undefined) sim.leafOrbit = msg.leafOrbit;
+      if (msg.edgeBundling !== undefined) sim.edgeBundling = msg.edgeBundling;
+      if (sim.state === 'settled') {
+        applySettledLeafOrbits(sim, false);
+        runHeb(sim);
+        postSettledFrame(sim);
+        postHeb(sim);
       }
       break;
     }

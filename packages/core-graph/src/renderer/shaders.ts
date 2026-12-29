@@ -15,6 +15,8 @@
 
 export const EDGE_BEZIER_SEGMENTS = 16;
 export const EDGE_BEZIER_VERTS = (EDGE_BEZIER_SEGMENTS + 1) * 2;
+export const EDGE_BEZIER_SEGMENTS_MACRO = 8;
+export const EDGE_BEZIER_VERTS_MACRO = (EDGE_BEZIER_SEGMENTS_MACRO + 1) * 2;
 
 const LENS_GLSL_FN = `
 vec3 recencyColor(float r) {
@@ -59,6 +61,7 @@ layout(location = 3) in vec3 aPc;
 layout(location = 4) in vec4 aMeta;   // x=weight, y=srcCluster, z=dstCluster, w=edgeKindFlags | (relType << 8)
 layout(location = 5) in vec4 aState;  // x=focus(-1=cull,0=dim,1=norm,2=focus,3=path), y=dirMode, z=srcRec, w=dstRec
 layout(location = 6) in vec4 aLens;   // x=srcBridge, y=dstBridge, z=srcDens, w=dstDens
+layout(location = 7) in vec3 aPc2;
 
 uniform mat4 uViewProj;
 uniform vec3 uCamPos;
@@ -80,6 +83,15 @@ uniform float uEdgeDensity;
 uniform float uHdrMode;
 uniform float uCoreGradient;
 uniform float uNoPastel;
+uniform float uUseCubic;
+uniform float uCamDist;
+uniform float uEdgeThinning;
+uniform vec4 uFrustum0;
+uniform vec4 uFrustum1;
+uniform vec4 uFrustum2;
+uniform vec4 uFrustum3;
+uniform vec4 uFrustum4;
+uniform vec4 uFrustum5;
 uniform int uLensMode;
 uniform vec3 uClusterColor[16];
 uniform vec3 uClusterCentroid[16];
@@ -103,6 +115,26 @@ float hash12(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
+bool outsidePlane(vec4 pl, vec3 a, vec3 b, vec3 c, vec3 d) {
+  return (dot(pl.xyz, a) + pl.w) < 0.0
+    && (dot(pl.xyz, b) + pl.w) < 0.0
+    && (dot(pl.xyz, c) + pl.w) < 0.0
+    && (dot(pl.xyz, d) + pl.w) < 0.0;
+}
+
+void cullRibbon() {
+  gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  vAlpha = 0.0;
+  vColor = vec3(0.0);
+  vT = 0.0;
+  vSide = 0.0;
+  vHalfCorePx = 0.5;
+  vTotalHalfPx = 1.5;
+  vTrunk = 0.0;
+  vIsFuture = 0.0;
+  vPulseDir = 0.0;
+}
+
 void main() {
   int c0 = clamp(int(aMeta.y + 0.5), 0, 15);
   int c1 = clamp(int(aMeta.z + 0.5), 0, 15);
@@ -112,21 +144,31 @@ void main() {
   int fl = packed & 255;
   int relType = (packed >> 8) & 15;
   bool isFut = (fl & 32) != 0;
+  bool isLeafEdge = (packed & 65536) != 0;
   bool isTagRel = (relType == 8) || ((fl & 4) != 0 && relType == 0);
   float foc = aState.x;
   int dirMode = int(aState.y + 0.5);
 
-  if (en < 0.5 || foc < -0.5 || (!isFut && w < uMinWeight && foc < 1.5)) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    vAlpha = 0.0;
-    vColor = vec3(0.0);
-    vT = 0.0;
-    vSide = 0.0;
-    vHalfCorePx = 0.5;
-    vTotalHalfPx = 1.5;
-    vTrunk = 0.0;
-    vIsFuture = 0.0;
-    vPulseDir = 0.0;
+  float wMin = uMinWeight;
+  if (uCamDist > 190.0) {
+    float thinT = smoothstep(190.0, 420.0, uCamDist);
+    wMin = mix(uMinWeight, uMinWeight + 0.25 * uEdgeThinning, thinT);
+  }
+  bool keepPriority = foc >= 1.5;
+  bool thinLeaf = (!isFut && isLeafEdge && !keepPriority && uCamDist > 190.0 && w < wMin);
+
+  vec3 cA = aPc;
+  vec3 cB = uUseCubic > 0.5 ? aPc2 : aPc;
+  bool frustumOut =
+    outsidePlane(uFrustum0, aP0, aP1, cA, cB) ||
+    outsidePlane(uFrustum1, aP0, aP1, cA, cB) ||
+    outsidePlane(uFrustum2, aP0, aP1, cA, cB) ||
+    outsidePlane(uFrustum3, aP0, aP1, cA, cB) ||
+    outsidePlane(uFrustum4, aP0, aP1, cA, cB) ||
+    outsidePlane(uFrustum5, aP0, aP1, cA, cB);
+
+  if (en < 0.5 || foc < -0.5 || (!isFut && w < uMinWeight && foc < 1.5) || thinLeaf || frustumOut) {
+    cullRibbon();
     return;
   }
 
@@ -135,12 +177,25 @@ void main() {
 
   vec3 p0 = breathe(aP0, uTime, aMeta.y * 0.9 + aP0.x * 0.02, uBreathAmp);
   vec3 p1 = breathe(aP1, uTime, aMeta.z * 0.9 + aP1.x * 0.02, uBreathAmp);
-  vec3 mid = (p0 + p1) * 0.5;
-  vec3 ctrl = mix(mid, aPc, clamp(uCurvature, 0.0, 1.4));
-
+  float curv = clamp(uCurvature, 0.0, 1.4);
   float it = 1.0 - t;
-  vec3 pos = it * it * p0 + 2.0 * it * t * ctrl + t * t * p1;
-  vec3 tang = 2.0 * it * (ctrl - p0) + 2.0 * t * (p1 - ctrl);
+  vec3 pos;
+  vec3 tang;
+  if (uUseCubic > 0.5) {
+    vec3 chord1 = p0 + (p1 - p0) / 3.0;
+    vec3 chord2 = p0 + 2.0 * (p1 - p0) / 3.0;
+    vec3 bezC1 = mix(chord1, aPc, curv);
+    vec3 bezC2 = mix(chord2, aPc2, curv);
+    float it2 = it * it;
+    float t2 = t * t;
+    pos = it2 * it * p0 + 3.0 * it2 * t * bezC1 + 3.0 * it * t2 * bezC2 + t2 * t * p1;
+    tang = 3.0 * it2 * (bezC1 - p0) + 6.0 * it * t * (bezC2 - bezC1) + 3.0 * t2 * (p1 - bezC2);
+  } else {
+    vec3 mid = (p0 + p1) * 0.5;
+    vec3 ctrl = mix(mid, aPc, curv);
+    pos = it * it * p0 + 2.0 * it * t * ctrl + t * t * p1;
+    tang = 2.0 * it * (ctrl - p0) + 2.0 * t * (p1 - ctrl);
+  }
   float tangLen = length(tang);
   vec3 tangDir = tangLen > 0.0001 ? (tang / tangLen) : normalize(p1 - p0 + vec3(0.0001, 0.0, 0.0));
 

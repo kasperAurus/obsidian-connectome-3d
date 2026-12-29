@@ -57,8 +57,20 @@ export { FlatOctreePool } from './simulation/octree';
 export {
   updateClusterCentroids,
   computeHierarchicalEdgeBundling,
+  deterministicCentroidNormal,
+  evalCubicBezier,
+  evalQuadraticMid,
   type CentroidUpdateResult,
+  type HierarchicalBundlingOptions,
 } from './simulation/heb';
+export {
+  applyLeafOrbits,
+  computeRealDegrees,
+  isLeafNode,
+  meanLeafAngularSpread,
+  type LeafOrbitInput,
+  type LeafOrbitResult,
+} from './simulation/leaf-orbits';
 export {
   stepLinLogPhysics,
   type LinLogSimulationState,
@@ -81,6 +93,8 @@ export { buildMatCapAtlasCanvas, renderMatCapPreview } from './renderer/matcap';
 export {
   EDGE_BEZIER_SEGMENTS,
   EDGE_BEZIER_VERTS,
+  EDGE_BEZIER_SEGMENTS_MACRO,
+  EDGE_BEZIER_VERTS_MACRO,
   EDGE_VERTEX_SHADER,
   EDGE_FRAGMENT_SHADER,
   POINTS_VERTEX_SHADER,
@@ -93,6 +107,22 @@ export {
   TONEMAP_FRAGMENT_SHADER,
 } from './renderer/shaders';
 export { WebGL2RendererBackend } from './renderer/webgl2-backend';
+export {
+  computeEdgeDrawOrder,
+  copyEdgeP0P1,
+  edgeDrawPriority,
+  extractFrustumPlanes,
+  fillDegreesForPriority,
+  isLeafEdge,
+  macroMinEdgeWeight,
+  shouldDiscardMacroEdge,
+  visiblePriorityPrefix,
+  MACRO_CAM_DIST,
+  MACRO_THIN_FAR,
+  LEAF_EDGE_META_BIT,
+  type EdgePriorityInput,
+  type ThinningQuery,
+} from './renderer/edge-priority';
 export {
   SemanticLabelOverlay,
   type SemanticZoomTier,
@@ -118,6 +148,7 @@ export {
   computeGalaxySemanticFidelity,
   getDisplayPositions,
   getDisplayControlPoints,
+  getDisplayControlPoints2,
   type GalaxyLayoutInput,
   type GalaxyFidelityInput,
 } from './visual/galaxy';

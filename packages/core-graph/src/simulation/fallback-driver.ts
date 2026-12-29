@@ -13,6 +13,7 @@ import {
 import { runTopologicalAudit } from './audit';
 import type { BarnesHutDriverCallbacks } from './driver';
 import { computeHierarchicalEdgeBundling, updateClusterCentroids } from './heb';
+import { applyLeafOrbits } from './leaf-orbits';
 import { createDeterministicRng, runHierarchicalLeiden, runRecursiveLeidenSplit } from './leiden';
 import { stepLinLogPhysics, type LinLogSimulationState } from './linlog';
 import { FlatOctreePool } from './octree';
@@ -52,6 +53,9 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
   private disposed = false;
   private _state: SimulationState = 'idle';
   private _energy = 0;
+  private leafOrbit = 0.80;
+  private edgeBundling = 0.68;
+  private preOrbitPositions: Float32Array | null = null;
 
   constructor(options: FallbackDriverOptions = {}) {
     this.config = { ...DEFAULT_TOPOLOGY_CONFIG, ...options.config };
@@ -156,20 +160,7 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
     );
 
     computeBridgeScores(b.nodeCount, csrData.full, b.nodeClusterIds, b.nodeFlags, b.nodeBridgeScore);
-    computeHierarchicalEdgeBundling(
-      b.edgeCount,
-      b.edgeSources,
-      b.edgeTargets,
-      b.edgeWeights,
-      b.edgeKindFlags,
-      b.nodePositions,
-      b.nodeClusterIds,
-      b.nodeClusterL0,
-      b.clusterCentroids,
-      centroidsL0,
-      vaultCenter,
-      b.edgeControlPoints,
-    );
+    this.runHeb(b, centroidsL0, vaultCenter);
 
     const memberCounts = new Uint32Array(16);
     for (let i = 0; i < b.nodeCount; i++) {
@@ -254,6 +245,7 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
 
     this._state = 'running';
     this._energy = 1.0;
+    this.preOrbitPositions = null;
     this.callbacks.onCommunitiesReady?.(dataset, this.modularityQ);
   }
 
@@ -264,6 +256,10 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
       this.simState.state = 'running';
       this.simState.tick = 0;
       this.simState.calmTicks = 0;
+      if (this.preOrbitPositions && this.dataset && this.preOrbitPositions.length === this.dataset.buffers.nodePositions.length) {
+        this.dataset.buffers.nodePositions.set(this.preOrbitPositions);
+      }
+      this.preOrbitPositions = null;
     }
     this.scheduleStep();
   }
@@ -287,6 +283,10 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
     this.simState.isIncremental = false;
     this.simState.state = 'running';
     this.paused = false;
+    if (this.preOrbitPositions && this.dataset && this.preOrbitPositions.length === this.dataset.buffers.nodePositions.length) {
+      this.dataset.buffers.nodePositions.set(this.preOrbitPositions);
+    }
+    this.preOrbitPositions = null;
     this.scheduleStep();
   }
 
@@ -402,20 +402,7 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
     );
 
     computeBridgeScores(b.nodeCount, csrData.full, b.nodeClusterIds, b.nodeFlags, b.nodeBridgeScore);
-    computeHierarchicalEdgeBundling(
-      b.edgeCount,
-      b.edgeSources,
-      b.edgeTargets,
-      b.edgeWeights,
-      b.edgeKindFlags,
-      b.nodePositions,
-      b.nodeClusterIds,
-      b.nodeClusterL0,
-      b.clusterCentroids,
-      centroidsL0,
-      vaultCenter,
-      b.edgeControlPoints,
-    );
+    this.runHeb(b, centroidsL0, vaultCenter);
 
     const memberCounts = new Uint32Array(16);
     for (let i = 0; i < b.nodeCount; i++) {
@@ -619,7 +606,20 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
     this._state = 'running';
     this._energy = 0.65;
     this.paused = false;
+    this.preOrbitPositions = null;
     this.scheduleStep();
+  }
+
+  public setLayoutVisuals(patch: { leafOrbit?: number; edgeBundling?: number }): void {
+    if (this.disposed || !this.simState || !this.dataset || !this.csrData) return;
+    if (patch.leafOrbit !== undefined) this.leafOrbit = patch.leafOrbit;
+    if (patch.edgeBundling !== undefined) this.edgeBundling = patch.edgeBundling;
+    if (this.simState.state !== 'settled') return;
+    this.applySettledOrbits(false);
+    const b = this.dataset.buffers;
+    this.runHeb(b, this.simState.centroidsL0, this.simState.vaultCenter);
+    this.callbacks.onPositionsUpdated?.(this.dataset, 'settled', 0, this.simState.tick);
+    this.callbacks.onHebUpdated?.(this.dataset);
   }
 
   public dispose(): void {
@@ -629,6 +629,64 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
     this.simState = null;
     this.csrData = null;
     this._state = 'idle';
+  }
+
+  private runHeb(
+    b: GraphDataset['buffers'],
+    centroidsL0: Float32Array,
+    vaultCenter: Vec3Tuple,
+  ): void {
+    if (!b.edgeControlPoints2 || b.edgeControlPoints2.length !== b.edgeCount * 3) {
+      b.edgeControlPoints2 = new Float32Array(b.edgeCount * 3);
+    }
+    computeHierarchicalEdgeBundling(
+      b.edgeCount,
+      b.edgeSources,
+      b.edgeTargets,
+      b.edgeWeights,
+      b.edgeKindFlags,
+      b.nodePositions,
+      b.nodeClusterIds,
+      b.nodeClusterL0,
+      b.clusterCentroids,
+      centroidsL0,
+      vaultCenter,
+      b.edgeControlPoints,
+      { edgeBundling: this.edgeBundling, outControlPoints2: b.edgeControlPoints2 },
+    );
+  }
+
+  private applySettledOrbits(capturePre: boolean): void {
+    if (!this.simState || !this.dataset || !this.csrData) return;
+    const b = this.dataset.buffers;
+    if (capturePre || !this.preOrbitPositions || this.preOrbitPositions.length !== b.nodePositions.length) {
+      this.preOrbitPositions = new Float32Array(b.nodePositions);
+    } else {
+      b.nodePositions.set(this.preOrbitPositions);
+    }
+    applyLeafOrbits({
+      nodeCount: b.nodeCount,
+      positions: b.nodePositions,
+      nodeFlags: b.nodeFlags,
+      clusterL1: b.nodeClusterIds,
+      centroidsL1: b.clusterCentroids,
+      csr: this.csrData.full,
+      edgeKindFlags: b.edgeKindFlags,
+      leafOrbit: this.leafOrbit,
+      preOrbitPositions: this.preOrbitPositions,
+    });
+    const { vaultCenter } = updateClusterCentroids(
+      b.nodeCount,
+      b.nodePositions,
+      b.nodeFlags,
+      b.nodeClusterIds,
+      b.nodeClusterL0,
+      this.simState.countL1,
+      this.simState.countL0,
+      b.clusterCentroids,
+      this.simState.centroidsL0,
+    );
+    this.simState.vaultCenter = vaultCenter;
   }
 
   private stopTimer(): void {
@@ -665,21 +723,12 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
         }
       }
 
+      if (state === 'settled') {
+        this.applySettledOrbits(true);
+      }
+
       if (state === 'settled' || this.simState.tick % 8 === 0) {
-        computeHierarchicalEdgeBundling(
-          b.edgeCount,
-          b.edgeSources,
-          b.edgeTargets,
-          b.edgeWeights,
-          b.edgeKindFlags,
-          b.nodePositions,
-          b.nodeClusterIds,
-          b.nodeClusterL0,
-          b.clusterCentroids,
-          this.simState.centroidsL0,
-          this.simState.vaultCenter,
-          b.edgeControlPoints,
-        );
+        this.runHeb(b, this.simState.centroidsL0, this.simState.vaultCenter);
         this.callbacks.onHebUpdated?.(this.dataset);
       }
 

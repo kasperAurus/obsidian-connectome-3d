@@ -245,9 +245,14 @@ export class ConnectomeEngine {
     this.dataset = dataset;
 
     computeFocusAndLensMasks(dataset, this.filters);
+    dataset.positionsRevision = (dataset.positionsRevision ?? 0) + 1;
     this.rebuildVisualOverlay();
     this.renderer?.uploadDataset(dataset);
     this.simulation?.load(dataset);
+    this.simulation?.setLayoutVisuals?.({
+      leafOrbit: this.theme.leafOrbit ?? 0.80,
+      edgeBundling: this.theme.edgeBundling ?? 0.68,
+    });
 
     // Arranque en frío: encuadrar todo el grafo respetando los márgenes del HUD.
     this.cameraTouchedByUser = false;
@@ -258,6 +263,7 @@ export class ConnectomeEngine {
 
   public syncPositionsToRenderer(): void {
     if (!this.dataset || !this.renderer) return;
+    this.dataset.positionsRevision = (this.dataset.positionsRevision ?? 0) + 1;
     this.rebuildVisualOverlay();
     this.renderer.syncDynamicBuffers(this.dataset.buffers);
     // Mientras el layout se asienta y el usuario no ha navegado, seguir el encuadre global.
@@ -442,6 +448,12 @@ export class ConnectomeEngine {
       this.rebuildVisualOverlay();
       this.syncPositionsToRenderer();
     }
+    if (patch.leafOrbit !== undefined || patch.edgeBundling !== undefined) {
+      this.simulation?.setLayoutVisuals?.({
+        leafOrbit: this.theme.leafOrbit ?? 0.80,
+        edgeBundling: this.theme.edgeBundling ?? 0.68,
+      });
+    }
   }
 
   private rebuildVisualOverlay(): void {
@@ -449,6 +461,7 @@ export class ConnectomeEngine {
     if (!this.theme.galaxiaEstelar) {
       this.dataset.visualPositions = undefined;
       this.dataset.visualControlPoints = undefined;
+      this.dataset.visualControlPoints2 = undefined;
       this.dataset.visualCentroids = undefined;
       return;
     }
@@ -458,6 +471,10 @@ export class ConnectomeEngine {
     }
     if (!this.dataset.visualControlPoints || this.dataset.visualControlPoints.length !== b.edgeControlPoints.length) {
       this.dataset.visualControlPoints = new Float32Array(b.edgeControlPoints.length);
+    }
+    const cp2 = b.edgeControlPoints2;
+    if (cp2 && (!this.dataset.visualControlPoints2 || this.dataset.visualControlPoints2.length !== cp2.length)) {
+      this.dataset.visualControlPoints2 = new Float32Array(cp2.length);
     }
     if (!this.dataset.visualCentroids || this.dataset.visualCentroids.length < 16 * 3) {
       this.dataset.visualCentroids = new Float32Array(16 * 3);
@@ -474,6 +491,8 @@ export class ConnectomeEngine {
       edgeTargets: b.edgeTargets,
       edgeControlPoints: b.edgeControlPoints,
       outControlPoints: this.dataset.visualControlPoints,
+      edgeControlPoints2: b.edgeControlPoints2,
+      outControlPoints2: this.dataset.visualControlPoints2,
     });
   }
 
@@ -500,6 +519,10 @@ export class ConnectomeEngine {
     this.simulation = driver;
     if (this.dataset) {
       this.simulation.load(this.dataset);
+      this.simulation.setLayoutVisuals?.({
+        leafOrbit: this.theme.leafOrbit ?? 0.80,
+        edgeBundling: this.theme.edgeBundling ?? 0.68,
+      });
     }
   }
 

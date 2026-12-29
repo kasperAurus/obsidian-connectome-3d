@@ -69,3 +69,51 @@ escaneo automático de privacidad (0 datos/metadata personal en el diff) y valid
 | Q / ρ / R@10 / H | pendiente | pendiente |
 | Campo periférico superior visible bajo el HUD | pendiente | pendiente |
 | Migas sin recorte izquierdo | pendiente | pendiente |
+
+## Fase 3B — Tractografía neuronal, órbitas de hojas y preparación 10k / 60 FPS
+
+- **Commit base:** `1549e6f` (rama `cursor/phase3a-semantic-labels-hud`)
+- **Rama:** `cursor/phase3b-tractography-orbits-df36`
+- **Defaults visuales Fase 2 / 3A:** conservados; solo se añaden los controles de Fase 3B.
+
+### Cambios
+
+1. **Tractografía por splines de centroides** (`packages/core-graph/src/simulation/heb.ts`)
+   - Buffer opcional `edgeControlPoints2` (`E * 3`) para el segundo punto de control cúbico.
+   - Intra-L0: se conserva la cuadrática actual (`C1 = C2 = control`).
+   - Mismo L1 / distinto L0: ruta `P0 → cL0(u) → cL0(v) → P3`.
+   - Distinto L1: ruta `P0 → cL1(u) → M → cL1(v) → P3` con normal determinista y `h = 0.18 · |ΔcL1|`; se elimina el arqueo radial `hVoid` en modo cúbico.
+   - Suavizado de Holten, ajuste cúbico por mínimos cuadrados y mezcla al cordón `s = edgeBundling · (1 − 0.35 · w)`.
+   - `edgeBundling = 0` reproduce exactamente los puntos de control previos. `FUTURE_LINK` permanece con arco `+16 Y`.
+   - Shader: atributo `location 7 in vec3 aPc2` y uniforme `uUseCubic`; con `uUseCubic = 0` el trazado es idéntico al cuadrático.
+2. **Órbitas periféricas de hojas** (`packages/core-graph/src/simulation/leaf-orbits.ts`)
+   - Se ejecutan una sola vez al pasar a `settled` (worker y fallback), antes del HEB final, y de nuevo tras actualizaciones incrementales asentadas.
+   - Hojas = grado real 1–2 sin `HUB` / `PINNED` / `FUTURE`. Cáscaras de Fibonacci con sesgo exterior 0.35. Mezcla `leafOrbit` (default 0.80). Se guardan posiciones pre-órbita para reaplicar el slider.
+3. **GPU 60 FPS / 10k**
+   - Orden de prioridad de fibras (troncos primero, capilares de hoja al final); `edgeBudget` recorta la cola.
+   - Aligerado Macro (`uCamDist > 190`) y descarte por frustum; LOD de cinta 8 segmentos en Macro y 16 en Meso/Micro.
+   - `positionsRevision` evita recopiar P0/P1 si el layout no cambió.
+4. **Controles:** sliders `Tractografía (bundling)` (0.68), `Órbitas de hojas` (0.80) y `Aligerado Macro` (0.70) en sandbox y plugin.
+
+### Verificación
+
+- `npm test`: 10/10 (fase 1) + 37/37 (TS, incluye 7 pruebas nuevas de Fase 3B) — 0 fallos.
+- `npm run build`: typecheck de core, plugin y sandbox + builds en verde.
+- `node benchmarks/phase3b-bench.mjs`:
+
+| nodes | edges | bundle ms | orbits ms | bundle+orbits | sort ms | P0/P1 ms | gate |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 4000 | 14400 | 12.35 | 26.40 | 38.75 | 3.74 | 52.17 | PASS |
+| 10000 | 35000 | 33.70 | 3.05 | 36.75 | 4.80 | 1.60 | PASS |
+
+- Objetivos: bundling + órbitas `< 60 ms` (4k) y `< 180 ms` (10k); priority sort `< 25 ms` (10k).
+- Privacidad: fixtures y benchmark 100 % sintéticos; escaneo del diff = 0 datos personales.
+
+### Validación en vivo (Antigravity) — pendiente
+
+| Métrica | Antes (1549e6f) | Después (Fase 3B) |
+| --- | --- | --- |
+| FPS en reposo | pendiente | pendiente |
+| FPS en movimiento | pendiente | pendiente |
+| Tractos inter-campo legibles | pendiente | pendiente |
+| Hojas sin efecto erizo | pendiente | pendiente |

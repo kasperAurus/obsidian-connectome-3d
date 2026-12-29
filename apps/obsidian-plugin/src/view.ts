@@ -170,6 +170,9 @@ export class ConnectomeGraphView extends ItemView {
         useAdditiveBlending: settings.useAdditiveBlending,
         fogDensity: settings.fogDensity,
         edgeCurvature: settings.edgeCurvature,
+        edgeBundling: settings.edgeBundling ?? 0.68,
+        leafOrbit: settings.leafOrbit ?? 0.80,
+        edgeThinning: settings.edgeThinning ?? 0.70,
         breathingAmplitude: settings.breathingEnabled ? 0.24 : 0,
         lodDebug: settings.lodDebug,
         visualTheme: settings.visualTheme ?? 'cosmic',
@@ -1610,6 +1613,18 @@ export class ConnectomeGraphView extends ItemView {
     addSlider(blkFibers, 'Curvatura HEB', 0.0, 1.2, 0.04, settings.edgeCurvature, (v) => v.toFixed(2), (edgeCurvature) => {
       this.engine?.updateTheme({ edgeCurvature });
       this.queueSaveSettings({ edgeCurvature });
+    });
+    addSlider(blkFibers, 'Tractografía (bundling)', 0.0, 1.0, 0.02, settings.edgeBundling ?? 0.68, (v) => v.toFixed(2), (edgeBundling) => {
+      this.engine?.updateTheme({ edgeBundling });
+      this.queueSaveSettings({ edgeBundling });
+    });
+    addSlider(blkFibers, 'Órbitas de hojas', 0.0, 1.0, 0.02, settings.leafOrbit ?? 0.80, (v) => v.toFixed(2), (leafOrbit) => {
+      this.engine?.updateTheme({ leafOrbit });
+      this.queueSaveSettings({ leafOrbit });
+    });
+    addSlider(blkFibers, 'Aligerado Macro', 0.0, 1.0, 0.02, settings.edgeThinning ?? 0.70, (v) => v.toFixed(2), (edgeThinning) => {
+      this.engine?.updateTheme({ edgeThinning });
+      this.queueSaveSettings({ edgeThinning });
     });
     addSlider(blkFibers, 'Niebla de profundidad 3D', 0.0, 0.9, 0.02, settings.fogDensity, (v) => v.toFixed(2), (fogDensity) => {
       this.engine?.updateTheme({ fogDensity });

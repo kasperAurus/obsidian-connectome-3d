@@ -1,0 +1,200 @@
+import { EdgeKindFlag, NodeFlag, type CsrAdjacency, type GraphSimulationBuffers } from '../types';
+import { computeRealDegrees, isLeafNode } from '../simulation/leaf-orbits';
+
+export const MACRO_CAM_DIST = 190;
+export const MACRO_THIN_FAR = 420;
+export const LEAF_EDGE_META_BIT = 1 << 16;
+
+export interface EdgePriorityInput {
+  edgeCount: number;
+  nodeCount: number;
+  edgeSources: Uint32Array;
+  edgeTargets: Uint32Array;
+  edgeWeights: Float32Array;
+  edgeKindFlags: Uint8Array;
+  nodeFlags: Uint8Array;
+  clusterL1: Uint32Array;
+  degrees: Uint32Array;
+}
+
+function isHub(flags: Uint8Array, i: number): boolean {
+  return ((flags[i] ?? 0) & NodeFlag.HUB) !== 0;
+}
+
+export function isLeafEdge(
+  u: number,
+  v: number,
+  degrees: Uint32Array,
+  nodeFlags: Uint8Array,
+): boolean {
+  return isLeafNode(nodeFlags[u] ?? 0, degrees[u] ?? 0) || isLeafNode(nodeFlags[v] ?? 0, degrees[v] ?? 0);
+}
+
+/**
+ * Prioridad de dibujo: troncos (peso alto, inter-cluster, hubs) primero;
+ * capilares de hoja de bajo peso al final. Empate por índice de arista.
+ */
+export function edgeDrawPriority(e: number, input: EdgePriorityInput): number {
+  const u = input.edgeSources[e]!;
+  const v = input.edgeTargets[e]!;
+  const w = input.edgeWeights[e]!;
+  const inter = (input.clusterL1[u] ?? 0) !== (input.clusterL1[v] ?? 0) ? 1 : 0;
+  const hub = isHub(input.nodeFlags, u) || isHub(input.nodeFlags, v) ? 1 : 0;
+  const leaf = isLeafEdge(u, v, input.degrees, input.nodeFlags) ? 1 : 0;
+  const future = ((input.edgeKindFlags[e] ?? 0) & EdgeKindFlag.FUTURE_LINK) !== 0 ? 1 : 0;
+  return w * 8 + inter * 3.2 + hub * 2.1 - leaf * 4.4 - future * 0.4;
+}
+
+export function computeEdgeDrawOrder(input: EdgePriorityInput): Uint32Array {
+  const E = input.edgeCount;
+  const order = new Uint32Array(E);
+  if (E === 0) return order;
+
+  // Cuantiza el score a buckets enteros y ordena de forma estable (score desc, índice asc).
+  const KEY_SCALE = 1000;
+  const KEY_BIAS = 16;
+  let maxKey = 0;
+  const keys = new Uint32Array(E);
+  for (let e = 0; e < E; e++) {
+    const q = Math.max(0, Math.round((edgeDrawPriority(e, input) + KEY_BIAS) * KEY_SCALE));
+    keys[e] = q;
+    if (q > maxKey) maxKey = q;
+  }
+
+  const counts = new Uint32Array(maxKey + 1);
+  for (let e = 0; e < E; e++) counts[keys[e]!] = counts[keys[e]!]! + 1;
+
+  // Prefijo exclusivo desde el bucket más alto (troncos primero).
+  let sum = 0;
+  for (let k = maxKey; k >= 0; k--) {
+    const c = counts[k]!;
+    counts[k] = sum;
+    sum += c;
+  }
+
+  for (let e = 0; e < E; e++) {
+    const k = keys[e]!;
+    const dst = counts[k]!;
+    order[dst] = e;
+    counts[k] = dst + 1;
+  }
+  return order;
+}
+
+export function fillDegreesForPriority(
+  buffers: GraphSimulationBuffers,
+  csr: CsrAdjacency,
+  outDegrees: Uint32Array,
+): void {
+  computeRealDegrees(
+    buffers.nodeCount,
+    csr,
+    buffers.nodeFlags,
+    buffers.edgeKindFlags,
+    outDegrees,
+  );
+}
+
+export function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-8, edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+export function macroMinEdgeWeight(
+  minEdgeWeight: number,
+  edgeThinning: number,
+  camDist: number,
+): number {
+  if (camDist <= MACRO_CAM_DIST) return minEdgeWeight;
+  const t = smoothstep(MACRO_CAM_DIST, MACRO_THIN_FAR, camDist);
+  return minEdgeWeight + (0.25 * edgeThinning) * t;
+}
+
+export interface ThinningQuery {
+  camDist: number;
+  minEdgeWeight: number;
+  edgeThinning: number;
+  weight: number;
+  leafEdge: boolean;
+  focused: boolean;
+  path: boolean;
+  roi: boolean;
+  future: boolean;
+}
+
+/** Micro no descarta extras; Macro solo capilares de hoja no enfocados. */
+export function shouldDiscardMacroEdge(q: ThinningQuery): boolean {
+  if (q.future || q.focused || q.path || q.roi) return false;
+  if (q.camDist <= MACRO_CAM_DIST) return false;
+  if (!q.leafEdge) return false;
+  return q.weight < macroMinEdgeWeight(q.minEdgeWeight, q.edgeThinning, q.camDist);
+}
+
+/**
+ * Prefijo visible tras ordenar por prioridad: recorta la cola de capilares
+ * bajo el umbral Macro. No recorta si hay overlay de foco/ruta/ROI.
+ */
+export function visiblePriorityPrefix(
+  order: Uint32Array,
+  budget: number,
+  camDist: number,
+  minEdgeWeight: number,
+  edgeThinning: number,
+  weights: Float32Array,
+  leafFlags: Uint8Array,
+  keepAll: boolean,
+): number {
+  const cap = Math.max(0, Math.min(budget, order.length));
+  if (keepAll || camDist <= MACRO_CAM_DIST) return cap;
+  const wMin = macroMinEdgeWeight(minEdgeWeight, edgeThinning, camDist);
+  let n = cap;
+  while (n > 0) {
+    const e = order[n - 1]!;
+    if ((leafFlags[e] ?? 0) === 0) break;
+    if ((weights[e] ?? 0) >= wMin) break;
+    n--;
+  }
+  return n;
+}
+
+export function extractFrustumPlanes(viewProj: Float32Array, outPlanes: Float32Array): void {
+  const m = viewProj;
+  // Gribb-Hartmann: planos en espacio mundo a partir de la matriz view-proj.
+  const row = (r: number, c: number): number => m[c * 4 + r]!;
+  const setPlane = (i: number, a: number, b: number, c: number, d: number): void => {
+    const len = Math.hypot(a, b, c) || 1;
+    outPlanes[i * 4] = a / len;
+    outPlanes[i * 4 + 1] = b / len;
+    outPlanes[i * 4 + 2] = c / len;
+    outPlanes[i * 4 + 3] = d / len;
+  };
+  setPlane(0, row(3, 0) + row(0, 0), row(3, 1) + row(0, 1), row(3, 2) + row(0, 2), row(3, 3) + row(0, 3));
+  setPlane(1, row(3, 0) - row(0, 0), row(3, 1) - row(0, 1), row(3, 2) - row(0, 2), row(3, 3) - row(0, 3));
+  setPlane(2, row(3, 0) + row(1, 0), row(3, 1) + row(1, 1), row(3, 2) + row(1, 2), row(3, 3) + row(1, 3));
+  setPlane(3, row(3, 0) - row(1, 0), row(3, 1) - row(1, 1), row(3, 2) - row(1, 2), row(3, 3) - row(1, 3));
+  setPlane(4, row(3, 0) + row(2, 0), row(3, 1) + row(2, 1), row(3, 2) + row(2, 2), row(3, 3) + row(2, 3));
+  setPlane(5, row(3, 0) - row(2, 0), row(3, 1) - row(2, 1), row(3, 2) - row(2, 2), row(3, 3) - row(2, 3));
+}
+
+export function copyEdgeP0P1(
+  order: Uint32Array,
+  sources: Uint32Array,
+  targets: Uint32Array,
+  positions: Float32Array,
+  outP0: Float32Array,
+  outP1: Float32Array,
+): void {
+  const E = order.length;
+  for (let i = 0; i < E; i++) {
+    const e = order[i]!;
+    const s3 = sources[e]! * 3;
+    const t3 = targets[e]! * 3;
+    const i3 = i * 3;
+    outP0[i3] = positions[s3]!;
+    outP0[i3 + 1] = positions[s3 + 1]!;
+    outP0[i3 + 2] = positions[s3 + 2]!;
+    outP1[i3] = positions[t3]!;
+    outP1[i3 + 1] = positions[t3 + 1]!;
+    outP1[i3 + 2] = positions[t3 + 2]!;
+  }
+}

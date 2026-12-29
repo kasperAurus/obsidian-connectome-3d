@@ -762,6 +762,9 @@ class SandboxApp {
     bindSimSlider('ctrl-saturation', 'val-saturation', (colorSaturation) => this.engine.updateTheme({ colorSaturation }), (v) => `${v.toFixed(2)}×`);
     bindSimSlider('ctrl-opacity', 'val-opacity', (opacity) => this.engine.updateTheme({ opacity }), (v) => v.toFixed(2));
     bindSimSlider('ctrl-curv', 'val-curv', (edgeCurvature) => this.engine.updateTheme({ edgeCurvature }), (v) => v.toFixed(2));
+    bindSimSlider('ctrl-bundling', 'val-bundling', (edgeBundling) => this.engine.updateTheme({ edgeBundling }), (v) => v.toFixed(2));
+    bindSimSlider('ctrl-leaf-orbit', 'val-leaf-orbit', (leafOrbit) => this.engine.updateTheme({ leafOrbit }), (v) => v.toFixed(2));
+    bindSimSlider('ctrl-thinning', 'val-thinning', (edgeThinning) => this.engine.updateTheme({ edgeThinning }), (v) => v.toFixed(2));
     bindSimSlider('ctrl-edge-width', 'val-edge-width', (edgeWidth) => this.engine.updateTheme({ edgeWidth }), (v) => `${v.toFixed(2)}×`);
     bindSimSlider('ctrl-fog', 'val-fog', (fogDensity) => this.engine.updateTheme({ fogDensity }), (v) => v.toFixed(2));
     bindSimSlider('ctrl-budget', 'val-budget', (pct) => this.engine.updateFilters({ edgeBudget: pct / 100 }), (v) => `${Math.round(v)}%`);

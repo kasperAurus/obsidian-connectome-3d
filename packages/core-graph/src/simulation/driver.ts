@@ -98,6 +98,8 @@ export class BarnesHutWorkerDriver implements ISimulationDriver {
       hasSnapshot: this.hasSnapshot,
       seed: this.seed,
       config: this.config,
+      leafOrbit: 0.80,
+      edgeBundling: 0.68,
     };
 
     this.worker?.postMessage(msg, [
@@ -170,6 +172,16 @@ export class BarnesHutWorkerDriver implements ISimulationDriver {
       const msg: WorkerInboundMsg = { type: 'UPDATE_CONFIG', config: patch };
       this.worker.postMessage(msg);
     }
+  }
+
+  public setLayoutVisuals(patch: { leafOrbit?: number; edgeBundling?: number }): void {
+    if (this.disposed || !this.worker) return;
+    const msg: WorkerInboundMsg = {
+      type: 'SET_LAYOUT_VISUALS',
+      leafOrbit: patch.leafOrbit,
+      edgeBundling: patch.edgeBundling,
+    };
+    this.worker.postMessage(msg);
   }
 
   public updateIncremental(
@@ -363,6 +375,9 @@ export class BarnesHutWorkerDriver implements ISimulationDriver {
       case 'HEB_READY': {
         if (msg.edgeControlPoints.length === b.edgeControlPoints.length) {
           b.edgeControlPoints = msg.edgeControlPoints;
+          if (msg.edgeControlPoints2 && msg.edgeControlPoints2.length === b.edgeControlPoints.length) {
+            b.edgeControlPoints2 = msg.edgeControlPoints2;
+          }
           this.callbacks.onHebUpdated?.(ds);
         }
         break;
