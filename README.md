@@ -15,6 +15,8 @@ Plugin experimental 3D de visualización de grafos tipo conectoma neuronal para 
 ```bash
 npm install
 npm run typecheck
+npm test                 # Suite node:test (ontología v2, dedup, FTS5, auditor, grafo)
+npm run build            # typecheck + plugin + sandbox
 npm run dev:sandbox      # Sandbox local en http://localhost:5173
 npm run build:plugin     # Compila apps/obsidian-plugin/main.js (sin APIs de Node.js)
 ```

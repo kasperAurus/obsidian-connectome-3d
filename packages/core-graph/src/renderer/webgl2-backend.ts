@@ -29,7 +29,19 @@ const LENS_INDEX: Record<LensMode, number> = {
   recency: 1,
   bridges: 2,
   density: 3,
+  classes: 4,
 };
+
+const CLASS_RGB: ReadonlyArray<readonly [number, number, number]> = [
+  [0.980, 0.800, 0.082],
+  [0.220, 0.741, 0.973],
+  [0.659, 0.333, 0.969],
+  [0.976, 0.451, 0.086],
+  [0.176, 0.831, 0.749],
+  [0.957, 0.247, 0.369],
+  [0.580, 0.639, 0.722],
+  [0.450, 0.450, 0.450],
+];
 
 interface UniformMap {
   [name: string]: WebGLUniformLocation | null;
@@ -86,6 +98,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
   private wireVertCount = 0;
 
   private dataset: GraphDataset | null = null;
+  private lastLensMode: LensMode = 'topics';
   private hubIndices: Int32Array = new Int32Array(0);
 
   // Scratch buffers preasignados (Zero-GC en syncDynamicBuffers / renderFrame)
@@ -194,8 +207,8 @@ export class WebGL2RendererBackend implements IRendererBackend {
       const t = b.edgeTargets[e]!;
       const e4 = e * 4;
       this.edgeMetaArr[e4] = b.edgeWeights[e]!;
-      this.edgeMetaArr[e4 + 1] = b.nodeClusterIds[s]!;
-      this.edgeMetaArr[e4 + 2] = b.nodeClusterIds[t]!;
+      this.edgeMetaArr[e4 + 1] = this.displayClusterId(b, s);
+      this.edgeMetaArr[e4 + 2] = this.displayClusterId(b, t);
       this.edgeMetaArr[e4 + 3] = b.edgeKindFlags[e]!;
 
       this.edgeStateArr[e4] = b.edgeFocusState[e * 2] ?? 1.0;
@@ -264,7 +277,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
     for (let i = 0; i < N; i++) {
       const i4 = i * 4;
       this.ptsMetaArr[i4] = b.nodeRadii[i]!;
-      this.ptsMetaArr[i4 + 1] = b.nodeClusterIds[i]!;
+      this.ptsMetaArr[i4 + 1] = this.displayClusterId(b, i);
       this.ptsMetaArr[i4 + 2] = b.nodeWeights[i]!;
       this.ptsMetaArr[i4 + 3] = b.nodeFlags[i]!;
 
@@ -298,7 +311,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       const idx = this.hubIndices[h]!;
       const h4 = h * 4;
       this.hubMetaArr[h4] = b.nodeRadii[idx]!;
-      this.hubMetaArr[h4 + 1] = b.nodeClusterIds[idx]!;
+      this.hubMetaArr[h4 + 1] = this.displayClusterId(b, idx);
       this.hubMetaArr[h4 + 2] = b.nodeAuxFlags[idx] ?? 0;
       this.hubMetaArr[h4 + 3] = b.nodeFlags[idx]!;
 
@@ -401,7 +414,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
     for (let i = 0; i < N; i++) {
       const i4 = i * 4;
       this.ptsMetaArr[i4] = buffers.nodeRadii[i]!;
-      this.ptsMetaArr[i4 + 1] = buffers.nodeClusterIds[i]!;
+      this.ptsMetaArr[i4 + 1] = this.displayClusterId(buffers, i);
       this.ptsMetaArr[i4 + 2] = buffers.nodeWeights[i]!;
       this.ptsMetaArr[i4 + 3] = buffers.nodeFlags[i]!;
 
@@ -415,8 +428,8 @@ export class WebGL2RendererBackend implements IRendererBackend {
       const s = buffers.edgeSources[e]!;
       const t = buffers.edgeTargets[e]!;
       const e4 = e * 4;
-      this.edgeMetaArr[e4 + 1] = buffers.nodeClusterIds[s]!;
-      this.edgeMetaArr[e4 + 2] = buffers.nodeClusterIds[t]!;
+      this.edgeMetaArr[e4 + 1] = this.displayClusterId(buffers, s);
+      this.edgeMetaArr[e4 + 2] = this.displayClusterId(buffers, t);
 
       this.edgeStateArr[e4] = buffers.edgeFocusState[e * 2]!;
       this.edgeStateArr[e4 + 1] = buffers.edgeFocusState[e * 2 + 1]!;
@@ -429,7 +442,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       const idx = this.hubIndices[h]!;
       const h4 = h * 4;
       this.hubMetaArr[h4] = buffers.nodeRadii[idx]!;
-      this.hubMetaArr[h4 + 1] = buffers.nodeClusterIds[idx]!;
+      this.hubMetaArr[h4 + 1] = this.displayClusterId(buffers, idx);
       this.hubMetaArr[h4 + 2] = buffers.nodeAuxFlags[idx]!;
       this.hubMetaArr[h4 + 3] = buffers.nodeFlags[idx]!;
 
@@ -526,7 +539,14 @@ export class WebGL2RendererBackend implements IRendererBackend {
     const breathAmp = theme.breathingAmplitude;
     const lodDebug = theme.lodDebug ? 1.0 : 0.0;
     const injectPulse = theme.injectPulse ?? 0.0;
-    const lensMode = LENS_INDEX[filters.lensMode ?? 'topics'];
+    const lensKey = filters.lensMode ?? 'topics';
+    if (lensKey !== this.lastLensMode && this.dataset) {
+      this.lastLensMode = lensKey;
+      this.syncFocusAndFlags(this.dataset.buffers);
+    } else {
+      this.lastLensMode = lensKey;
+    }
+    const lensMode = LENS_INDEX[lensKey];
     const additive = theme.useAdditiveBlending ? 1.0 : 0.0;
     const pulses = filters.showSynapticPulses ? 1.0 : 0.0;
 
@@ -745,6 +765,17 @@ export class WebGL2RendererBackend implements IRendererBackend {
       this.clusterColorUniform[15 * 3 + 2] = 0.96;
     }
 
+    if ((filters.lensMode ?? 'topics') === 'classes') {
+      for (let k = 0; k < CLASS_RGB.length; k++) {
+        const rgb = CLASS_RGB[k]!;
+        this.clusterColorUniform[k * 3] = rgb[0];
+        this.clusterColorUniform[k * 3 + 1] = rgb[1];
+        this.clusterColorUniform[k * 3 + 2] = rgb[2];
+        this.clusterVisibleUniform[k] = 1.0;
+      }
+      return;
+    }
+
     const enabledSet = filters.enabledClusterIds ? new Set(filters.enabledClusterIds) : null;
     for (let k = 0; k < ds.clusters.length && k < 16; k++) {
       const c = ds.clusters[k];
@@ -756,6 +787,13 @@ export class WebGL2RendererBackend implements IRendererBackend {
         c.enabled !== false && (enabledSet === null || enabledSet.has(c.id));
       this.clusterVisibleUniform[k] = isEnabled ? 1.0 : 0.0;
     }
+  }
+
+  private displayClusterId(buffers: GraphSimulationBuffers, nodeIndex: number): number {
+    if (this.lastLensMode === 'classes') {
+      return buffers.nodeClassIds?.[nodeIndex] ?? 7;
+    }
+    return buffers.nodeClusterIds[nodeIndex]!;
   }
 
   private rebuildGlResources(): void {

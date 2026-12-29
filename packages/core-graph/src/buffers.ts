@@ -40,6 +40,7 @@ export function allocateSimulationBuffers(
     nodeRadii: new Float32Array(nodeCount),
     nodeFlags: new Uint8Array(nodeCount),
     nodeAuxFlags: new Uint8Array(nodeCount),
+    nodeClassIds: new Uint8Array(nodeCount),
 
     nodeMasses,
     nodeRecency,

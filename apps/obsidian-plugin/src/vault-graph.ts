@@ -3,10 +3,18 @@ import {
   DEFAULT_THEME_CONFIG,
   EdgeKindFlag,
   NodeFlag,
+  TYPED_PREDICATES,
   allocateSimulationBuffers,
   buildCsrAndMasses,
+  buildUndirectedNeighborSets,
+  canonicalizeClass,
+  classIndexOf,
+  cocitationScore,
+  cosineSimilarity,
   createDeterministicRng,
   hexToRgbNormalized,
+  packNewNodesAtEnd,
+  parseTypedPredicates,
   sparsifyCompositeEdges,
   type FieldCluster,
   type GraphDataset,
@@ -16,10 +24,12 @@ import {
 } from '@core-graph';
 import type { App, CachedMetadata } from 'obsidian';
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 export interface VaultGraphBuildOptions {
   hideSources?: boolean;
+  embeddings?: Map<string, ArrayLike<number>>;
+  indiceMeta?: GraphDataset['indiceMeta'];
 }
 
 /**
@@ -83,7 +93,11 @@ export function buildVaultGraphDataset(
     rawSizeValues.push(sizeScore);
     rawRecencyValues.push(extractYamlTimestampMs(cache, file.stat.mtime));
 
-    const fmDomain = typeof cache?.frontmatter?.domain === 'string' ? cache.frontmatter.domain : topFolder;
+    const fm = cache?.frontmatter ?? null;
+    const fmDomain = typeof fm?.domain === 'string' ? fm.domain : topFolder;
+    const ontologyClass = canonicalizeClass(fm?.class) ?? inferClassFromPath(file.path);
+    const classIndex = classIndexOf(ontologyClass);
+    const typed = parseTypedPredicates(fm as Record<string, unknown> | null);
 
     nodes.push({
       index: idx,
@@ -94,6 +108,15 @@ export function buildVaultGraphDataset(
       domain: fmDomain,
       tags,
       degree: 0,
+      ontologyClass,
+      classIndex,
+      subtipo: typeof fm?.subtipo === 'string' ? fm.subtipo : undefined,
+      registro: typeof fm?.registro === 'string' ? fm.registro : undefined,
+      sourceId: typeof fm?.source_id === 'string' ? fm.source_id : typeof fm?.id === 'string' ? fm.id : undefined,
+      sourceSha256: typeof fm?.source_sha256 === 'string' ? fm.source_sha256 : undefined,
+      typedOutgoing: TYPED_PREDICATES.flatMap((pred) =>
+        typed[pred].map((targetLabel) => ({ predicate: pred, targetId: targetLabel, targetLabel })),
+      ),
     });
   }
 
@@ -213,6 +236,106 @@ export function buildVaultGraphDataset(
     }
   }
 
+  // Predicados tipados del YAML (además de resolvedLinks)
+  const predicateByPair = new Map<number, string>();
+  for (let i = 0; i < realCount; i++) {
+    const node = nodes[i];
+    if (!node?.typedOutgoing) continue;
+    for (const link of node.typedOutgoing) {
+      const dstFile = app.metadataCache.getFirstLinkpathDest(link.targetLabel, node.id);
+      if (!dstFile) continue;
+      const dstIdx = pathToIndex.get(dstFile.path);
+      if (dstIdx === undefined || dstIdx === i) continue;
+      link.targetId = dstFile.path;
+      const u = i < dstIdx ? i : dstIdx;
+      const v = i < dstIdx ? dstIdx : i;
+      const key = u * totalNodes + v;
+      predicateByPair.set(key, link.predicate);
+      const existing = pairMap.get(key);
+      if (!existing) {
+        pairMap.set(key, {
+          source: i,
+          target: dstIdx,
+          hasExplicitLink: true,
+          hasEmbed: embedPairSet.has(key),
+          mentionCount: 1,
+          isReciprocal: false,
+          cocitationScore: 0,
+          tagIdfCosine: 0,
+          semanticCosine: 0,
+        });
+      } else {
+        existing.hasExplicitLink = true;
+      }
+    }
+  }
+
+  // Incoming typed edges
+  for (let i = 0; i < realCount; i++) {
+    nodes[i]!.typedIncoming = [];
+  }
+  for (let i = 0; i < realCount; i++) {
+    const src = nodes[i];
+    if (!src?.typedOutgoing) continue;
+    for (const link of src.typedOutgoing) {
+      const dstIdx = pathToIndex.get(link.targetId);
+      if (dstIdx === undefined) continue;
+      const dst = nodes[dstIdx];
+      if (!dst) continue;
+      if (!dst.typedIncoming) dst.typedIncoming = [];
+      dst.typedIncoming.push({ predicate: link.predicate, sourceId: src.id, sourceLabel: src.label });
+    }
+  }
+
+  // Co-citación real sobre el grafo de enlaces explícitos
+  const neighborSets = buildUndirectedNeighborSets(realCount, Array.from(pairMap.values()));
+  pairMap.forEach((sig, key) => {
+    if (sig.source < realCount && sig.target < realCount) {
+      sig.cocitationScore = cocitationScore(neighborSets, sig.source, sig.target);
+    }
+    void key;
+  });
+  for (let i = 0; i < realCount; i++) {
+    const ni = neighborSets[i]!;
+    if (ni.size < 2) continue;
+    const neigh = Array.from(ni);
+    for (let a = 0; a < neigh.length; a++) {
+      for (let b = a + 1; b < neigh.length; b++) {
+        const u = neigh[a]! < neigh[b]! ? neigh[a]! : neigh[b]!;
+        const v = neigh[a]! < neigh[b]! ? neigh[b]! : neigh[a]!;
+        const key = u * totalNodes + v;
+        const score = cocitationScore(neighborSets, u, v);
+        if (score < 0.18) continue;
+        const existing = pairMap.get(key);
+        if (existing) existing.cocitationScore = Math.max(existing.cocitationScore, score);
+        else {
+          pairMap.set(key, {
+            source: u,
+            target: v,
+            hasExplicitLink: false,
+            hasEmbed: false,
+            mentionCount: 0,
+            isReciprocal: false,
+            cocitationScore: score,
+            tagIdfCosine: 0,
+            semanticCosine: 0,
+          });
+        }
+      }
+    }
+  }
+
+  if (options.embeddings && options.embeddings.size > 0) {
+    pairMap.forEach((sig) => {
+      const a = nodes[sig.source];
+      const b = nodes[sig.target];
+      if (!a || !b) return;
+      const ea = options.embeddings!.get(a.id);
+      const eb = options.embeddings!.get(b.id);
+      if (ea && eb) sig.semanticCosine = cosineSimilarity(ea, eb);
+    });
+  }
+
   // Verificar reciprocidad en pares ya creados
   pairMap.forEach((sig) => {
     if (
@@ -327,9 +450,11 @@ export function buildVaultGraphDataset(
     if (isFut) {
       buffers.nodeFlags[i] = NodeFlag.FUTURE;
       buffers.nodeClusterIds[i] = 15;
+      buffers.nodeClassIds[i] = 7;
       buffers.nodeRecency[i] = 0.92;
       buffers.nodeInfoDensity[i] = 0.08;
     } else {
+      buffers.nodeClassIds[i] = nodes[i]?.classIndex ?? 7;
       const rec = (rawRecencyValues[i]! - minMtime) / mtimeSpan;
       const dens = Math.min(1, rawSizeValues[i]! / maxSize);
       buffers.nodeRecency[i] = rec;
@@ -346,12 +471,16 @@ export function buildVaultGraphDataset(
     buffers.edgeTargets[e] = item.target;
     buffers.edgeWeights[e] = item.weight;
     buffers.edgeKindFlags[e] = item.kindFlags;
+    const u = item.source < item.target ? item.source : item.target;
+    const v = item.source < item.target ? item.target : item.source;
+    const pred = predicateByPair.get(u * totalNodes + v);
     edges[e] = {
       index: e,
       sourceIndex: item.source,
       targetIndex: item.target,
       weight: item.weight,
-      kindFlags: item.kindFlags,
+      kindFlags: pred ? item.kindFlags | EdgeKindFlag.TYPED_PREDICATE : item.kindFlags,
+      predicate: pred,
     };
   }
 
@@ -424,6 +553,8 @@ export function buildVaultGraphDataset(
     buffers,
     csr: csrData.full,
     generatedAt: Date.now(),
+    ontologyVersion: 2,
+    indiceMeta: options.indiceMeta,
   };
 }
 
@@ -534,6 +665,31 @@ export function buildIncrementalVaultUpdate(
     }
   }
 
+  const prevIds = new Set(prevIdxById.keys());
+  const newNodeStartIndex = packNewNodesAtEnd(next, prevIds);
+  if (next.csr) {
+    const rebuilt = buildCsrAndMasses(
+      next.nodes.length,
+      next.buffers.edgeSources,
+      next.buffers.edgeTargets,
+      next.buffers.edgeWeights,
+      next.buffers.edgeKindFlags,
+      next.buffers.nodeFlags,
+      next.buffers.nodeInfoDensity,
+    );
+    next.csr = rebuilt.full;
+    next.buffers.nodeMasses.set(rebuilt.masses);
+    next.buffers.nodeRadii.set(rebuilt.radii);
+  }
+
+  const remappedModified: number[] = [];
+  for (let i = 0; i < next.nodes.length; i++) {
+    const node = next.nodes[i]!;
+    const oldIdx = prevIdxById.get(node.id);
+    if (oldIdx === undefined) remappedModified.push(i);
+    else if (prevSigs.get(node.id) !== nextSigs.get(node.id)) remappedModified.push(i);
+  }
+
   const deletedCount = Math.max(0, prev.nodes.length - (next.nodes.length - newCount));
   const hasStructuralChanges =
     newCount > 0 ||
@@ -546,10 +702,20 @@ export function buildIncrementalVaultUpdate(
     hasStructuralChanges,
     newCount,
     changedCount: changedCount + deletedCount,
-    modifiedNodeIndices: new Uint32Array(modifiedList),
-    // Pasar `next.nodes.length` para que la temperatura se asigne selectivamente vía `modifiedNodeIndices`
-    newNodeStartIndex: next.nodes.length,
+    modifiedNodeIndices: new Uint32Array(remappedModified),
+    newNodeStartIndex,
   };
+}
+
+function inferClassFromPath(filePath: string): string | undefined {
+  if (filePath.startsWith('10_MOCs/')) return 'moc';
+  if (filePath.startsWith('20_Conceptos/')) return 'concept';
+  if (filePath.startsWith('30_Entidades/')) return 'entity';
+  if (filePath.startsWith('40_Proyectos/')) return 'project';
+  if (filePath.startsWith('50_Sintesis/')) return 'synthesis';
+  if (filePath.startsWith('60_Escritos/')) return 'escrito';
+  if (filePath.startsWith('90_Fuentes/')) return 'source';
+  return undefined;
 }
 
 function extractYamlTimestampMs(cache: CachedMetadata | null, fallbackMtimeMs: number): number {

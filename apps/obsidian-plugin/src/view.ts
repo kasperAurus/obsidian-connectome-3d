@@ -6,6 +6,8 @@ import {
   getNodeConnections,
   renderMatCapPreview,
   searchNodes,
+  ONTOLOGY_CLASSES,
+  TYPED_PREDICATES,
   type AuditReport,
   type FocusMode,
   type GraphDataset,
@@ -17,7 +19,7 @@ import {
   type SphereStyle,
   type TopologySimConfig,
 } from '@core-graph';
-import { ItemView, Menu, Scope, type TAbstractFile, type TFile, type WorkspaceLeaf } from 'obsidian';
+import { ItemView, Menu, Platform, Scope, type TAbstractFile, type TFile, type WorkspaceLeaf } from 'obsidian';
 import { INLINE_WORKER_CODE } from 'virtual:connectome-worker';
 import {
   applyBinaryLayoutToDataset,
@@ -45,12 +47,13 @@ const SPHERE_STYLES: ReadonlyArray<{
   { id: 4, short: 'Mate', name: 'Esfera mate', iconBg: '#38bdf8' },
 ];
 
-const LENS_ORDER: readonly LensMode[] = ['topics', 'recency', 'bridges', 'density'];
+const LENS_ORDER: readonly LensMode[] = ['topics', 'recency', 'bridges', 'density', 'classes'];
 const LENS_NAMES: Record<LensMode, string> = {
   topics: 'Temas',
   recency: 'Recencia',
   bridges: 'Puentes',
   density: 'Densidad',
+  classes: 'Clases',
 };
 
 export interface ConnectomeViewHost {
@@ -213,7 +216,33 @@ export class ConnectomeGraphView extends ItemView {
       }
       this.engine.startLoop();
 
-      const ds = buildVaultGraphDataset(this.app, { hideSources: settings.hideSources });
+      let indiceMeta: GraphDataset['indiceMeta'];
+      try {
+        const indicePath = '00_Meta/index/indice.json';
+        if (await this.app.vault.adapter.exists(indicePath)) {
+          const raw = await this.app.vault.adapter.read(indicePath);
+          const parsed = JSON.parse(raw) as {
+            schema_version?: string | number;
+            schemaVersion?: string | number;
+            generated_at?: string;
+            generatedAt?: string;
+            node_count?: number;
+            nodeCount?: number;
+            edge_count?: number;
+            edgeCount?: number;
+          };
+          indiceMeta = {
+            schemaVersion: parsed.schema_version ?? parsed.schemaVersion,
+            generatedAt: parsed.generated_at ?? parsed.generatedAt,
+            nodeCount: parsed.node_count ?? parsed.nodeCount,
+            edgeCount: parsed.edge_count ?? parsed.edgeCount,
+          };
+        }
+      } catch {
+        indiceMeta = undefined;
+      }
+
+      const ds = buildVaultGraphDataset(this.app, { hideSources: settings.hideSources, indiceMeta });
       this.dataset = ds;
       if (this.nodeCountEl) this.nodeCountEl.textContent = `${ds.nodes.length}n`;
 
@@ -329,14 +358,20 @@ export class ConnectomeGraphView extends ItemView {
       this.driver = workerDriver;
       this.engine?.attachSimulationDriver(workerDriver);
 
-      // Si el Worker no responde en 1.5s (p. ej. CSP estricta de Electron), usar fallback automático
+      const settingsNow = this.host.getSettings();
+      const timeoutMs =
+        settingsNow.workerTimeoutMs > 0
+          ? settingsNow.workerTimeoutMs
+          : Platform.isIosApp
+            ? 4500
+            : 1500;
       this.workerFallbackTimer = setTimeout(() => {
         this.workerFallbackTimer = null;
         if (!this.workerResponded && this.dataset) {
-          console.warn('[Connectome 3D] Worker sin respuesta tras 1.5s, activando fallback local.');
+          console.warn(`[Connectome 3D] Worker sin respuesta tras ${timeoutMs}ms, activando fallback local.`);
           this.switchToMainThreadFallback(hasSnapshot, simConfig);
         }
-      }, 1500);
+      }, timeoutMs);
     } catch (err) {
       console.warn('[Connectome 3D] Blob Worker no disponible, activando fallback local:', err);
       this.switchToMainThreadFallback(hasSnapshot, simConfig);
@@ -741,6 +776,11 @@ export class ConnectomeGraphView extends ItemView {
       const grad = bar.createSpan({ cls: 'c3d-grad-chip' });
       grad.style.background = 'linear-gradient(90deg,#293347,#facc15)';
       bar.createSpan({ text: 'Bisagra' });
+    } else if (lens === 'classes') {
+      bar.createSpan({ text: 'Clases / Origen' });
+      const grad = bar.createSpan({ cls: 'c3d-grad-chip' });
+      grad.style.background = 'linear-gradient(90deg,#facc15,#38bdf8,#a855f7,#f97316,#2dd4bf,#f43f5e,#94a3b8)';
+      bar.createSpan({ text: '7 clases' });
     } else {
       bar.createSpan({ text: 'Semilla' });
       const grad = bar.createSpan({ cls: 'c3d-grad-chip' });
@@ -781,7 +821,17 @@ export class ConnectomeGraphView extends ItemView {
             : 'Nota';
 
     const sub = card.createDiv({ cls: 'c3d-card-sub' });
-    sub.textContent = `${cid === 15 ? 'Enjambre [[?]]' : (cl?.label ?? `Campo L${cid + 1}`)} · ${typeLabel}`;
+    const classLabel = node.ontologyClass ? `clase:${node.ontologyClass}` : typeLabel;
+    const registroLabel = node.registro ? ` · reg:${node.registro}` : '';
+    const subtipoLabel = node.subtipo ? ` · ${node.subtipo}` : '';
+    sub.textContent = `${cid === 15 ? 'Enjambre [[?]]' : (cl?.label ?? `Campo L${cid + 1}`)} · ${classLabel}${registroLabel}${subtipoLabel}`;
+
+    if (node.sourceId || node.sourceSha256 || this.dataset.indiceMeta) {
+      const prov = card.createDiv({ cls: 'c3d-card-sub' });
+      const sha = node.sourceSha256 ? node.sourceSha256.slice(0, 12) : '—';
+      const idx = this.dataset.indiceMeta?.nodeCount != null ? ` · índice ${this.dataset.indiceMeta.nodeCount}n` : '';
+      prov.textContent = `Fuente: ${node.sourceId ?? '—'} · sha ${sha}${idx}`;
+    }
 
     const stats = card.createDiv({ cls: 'c3d-card-stats' });
     const addStat = (label: string, val: string): void => {
@@ -820,6 +870,20 @@ export class ConnectomeGraphView extends ItemView {
       text: (fl & NodeFlag.PINNED) !== 0 ? 'Soltar' : 'Anclar',
     });
     this.registerDomEvent(pinBtn, 'click', () => this.engine?.togglePinNode(idx));
+
+    const typedBox = card.createDiv({ cls: 'c3d-conn-list' });
+    const outgoing = node.typedOutgoing ?? [];
+    const incoming = node.typedIncoming ?? [];
+    for (const link of outgoing.slice(0, 8)) {
+      const row = typedBox.createDiv({ cls: 'c3d-conn-row' });
+      row.createSpan({ cls: 'c3d-dir-out', text: '→' });
+      row.createSpan({ cls: 'c3d-conn-name', text: `${link.predicate}: ${link.targetLabel}` });
+    }
+    for (const link of incoming.slice(0, 8)) {
+      const row = typedBox.createDiv({ cls: 'c3d-conn-row' });
+      row.createSpan({ cls: 'c3d-dir-in', text: '←' });
+      row.createSpan({ cls: 'c3d-conn-name', text: `${link.predicate}: ${link.sourceLabel}` });
+    }
 
     const connList = card.createDiv({ cls: 'c3d-conn-list' });
     const conns = getNodeConnections(this.dataset, idx, 16);
@@ -1200,7 +1264,7 @@ export class ConnectomeGraphView extends ItemView {
 
     const blkLens = paneLentes.createDiv({ cls: 'c3d-section' });
     blkLens.createDiv({ cls: 'c3d-sec-title', text: 'Lente analítica (GPU)' });
-    const lensGrid = blkLens.createDiv({ cls: 'c3d-seg-4' });
+    const lensGrid = blkLens.createDiv({ cls: 'c3d-seg-5' });
     for (const mode of LENS_ORDER) {
       const b = lensGrid.createEl('button', {
         cls: 'c3d-seg-btn' + (settings.lensMode === mode ? ' is-active' : ''),
@@ -1285,6 +1349,34 @@ export class ConnectomeGraphView extends ItemView {
       this.updateLegendBar();
       this.showToast(next ? `Solo conocimiento destilado (${ds.nodes.length}n)` : `Bóveda completa con fuentes (${ds.nodes.length}n)`);
     });
+
+    const blkClass = paneLentes.createDiv({ cls: 'c3d-section' });
+    blkClass.createDiv({ cls: 'c3d-sec-title', text: 'Filtro por clase ontológica' });
+    const classGrid = blkClass.createDiv({ cls: 'c3d-toggle-grid' });
+    const activeClasses = new Set<string>(ONTOLOGY_CLASSES);
+    for (const cls of ONTOLOGY_CLASSES) {
+      addToggle(classGrid, cls, true, false, (btn) => {
+        if (activeClasses.has(cls)) activeClasses.delete(cls);
+        else activeClasses.add(cls);
+        btn.toggleClass('is-active', activeClasses.has(cls));
+        const enabled = activeClasses.size === ONTOLOGY_CLASSES.length ? null : Array.from(activeClasses);
+        this.engine?.updateFilters({ enabledClasses: enabled });
+      });
+    }
+
+    const blkPred = paneLentes.createDiv({ cls: 'c3d-section' });
+    blkPred.createDiv({ cls: 'c3d-sec-title', text: 'Filtro por predicado tipado' });
+    const predGrid = blkPred.createDiv({ cls: 'c3d-toggle-grid' });
+    const activePreds = new Set<string>(TYPED_PREDICATES);
+    for (const pred of TYPED_PREDICATES) {
+      addToggle(predGrid, pred, true, false, (btn) => {
+        if (activePreds.has(pred)) activePreds.delete(pred);
+        else activePreds.add(pred);
+        btn.toggleClass('is-active', activePreds.has(pred));
+        const enabled = activePreds.size === TYPED_PREDICATES.length ? null : Array.from(activePreds);
+        this.engine?.updateFilters({ enabledPredicates: enabled });
+      });
+    }
 
     this.roiDiagEl = blkFocus.createDiv({ cls: 'c3d-diag-box' });
 

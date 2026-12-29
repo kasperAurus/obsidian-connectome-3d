@@ -4,10 +4,10 @@
  *
  * Implementa:
  *  - Carpetas estrictas por clase ontológica (`00_Meta/`, `10_MOCs/`, `20_Conceptos/`, `30_Entidades/`, `40_Proyectos/`, `50_Sintesis/`, `90_Fuentes/gpt/YYYY/MM/`)
- *  - Triaje en 3 niveles: Nivel 0 (`skipped`), Nivel 1 (`source_chat`), Nivel 2 (`concept`/`entity`/`project`/`synthesis`)
+ *  - Triaje en 3 niveles: Nivel 0 (`skipped`), Nivel 1 (`source`), Nivel 2 (`concept`/`entity`/`project`/`synthesis`)
  *  - Árbol jerárquico de conceptos real (`MOC -> Pilar -> Subconcepto`) + minería TF-IDF/Bigramas + malla lateral Ochiai (cero enlaces inventados)
  *  - Enlazado rápido de chats por índice invertido TF-IDF (`continues` + `related`)
- *  - YAML 100% plano (`schema_version: 1`) validable por `audit-vault.mjs` con 0 errores
+ *  - YAML 100% plano (`schema_version: 2`) validable por `audit-vault.mjs` con 0 errores
  *  - División automática de chats >15,000 palabras en partes conectadas vía `continues`
  *  - Manifiesto idempotente (`00_Meta/manifests/ingest_manifest.json`) con protección `human_edited` y hash
  *  - Indexado en 3 capas: Obsidian Bases (`.base`), SQLite+FTS5 (`vault_fts.sqlite`), `indice.json` + trío (`index.md`, `log.md`, `hot.md`) + `concept_tree.md`
@@ -282,12 +282,12 @@ function bootstrapMetaFolder(vaultDir, taxonomy, aliasesDict) {
   fs.writeFileSync(path.join(metaDir, 'taxonomias', 'aliases.json'), JSON.stringify(aliasesDict, null, 2), 'utf8');
 
   const templates = {
-    'source_chat.md': `---\nschema_version: 1\nuid: "gpt_YYYY_MM_DD_id"\nclass: "source_chat"\ntitle: "Título"\naliases: []\ncreated: 2026-01-01\nupdated: 2026-01-01\nstatus: "archived"\nconfidence: "medium"\ndomain: "referencia_general"\ntags:\n  - "dom/referencia_general"\n  - "fmt/consulta"\ntag_candidates: []\nparent: []\nconcepts: []\nentities: []\nproject: []\nrelated: []\ncontinues: []\ncontradicts: []\nsource_platform: "chatgpt"\nsource_id: ""\nsource_sha256: ""\nhuman_edited: false\nword_count: 0\n---\n\n# Título\n`,
-    'concept.md': `---\nschema_version: 1\nuid: "con_nombre"\nclass: "concept"\ntitle: "Concepto"\naliases: []\ncreated: 2026-01-01\nupdated: 2026-01-01\nstatus: "curated"\nconfidence: "high"\ndomain: "referencia_general"\ntags:\n  - "dom/referencia_general"\n  - "fmt/concepto"\ntag_candidates: []\nparent: []\nrelated: []\nsources: []\nentities: []\nproject: []\ncontradicts: []\nsource_sha256: ""\nhuman_edited: false\nword_count: 0\n---\n\n# Concepto\n`,
-    'entity.md': `---\nschema_version: 1\nuid: "ent_nombre"\nclass: "entity"\ntitle: "Entidad"\nentity_type: "herramienta"\naliases: []\ncreated: 2026-01-01\nupdated: 2026-01-01\nstatus: "curated"\nconfidence: "high"\ndomain: "referencia_general"\ntags:\n  - "dom/referencia_general"\n  - "fmt/entidad"\ntag_candidates: []\nparent: []\nconcepts: []\nrelated: []\nsources: []\nproject: []\nsource_sha256: ""\nhuman_edited: false\nword_count: 0\n---\n\n# Entidad\n`,
-    'project.md': `---\nschema_version: 1\nuid: "prj_nombre"\nclass: "project"\ntitle: "Proyecto"\naliases: []\ncreated: 2026-01-01\nupdated: 2026-01-01\nstatus: "curated"\nconfidence: "medium"\ndomain: "referencia_general"\ntags:\n  - "dom/referencia_general"\n  - "fmt/proyecto"\ntag_candidates: []\nparent: []\nconcepts: []\nentities: []\nsources: []\nrelated: []\nsource_sha256: ""\nhuman_edited: false\nword_count: 0\n---\n\n# Proyecto\n`,
-    'synthesis.md': `---\nschema_version: 1\nuid: "syn_nombre"\nclass: "synthesis"\ntitle: "Síntesis"\naliases: []\ncreated: 2026-01-01\nupdated: 2026-01-01\nstatus: "curated"\nconfidence: "medium"\ndomain: "referencia_general"\ntags:\n  - "dom/referencia_general"\n  - "fmt/sintesis"\ntag_candidates: []\nparent: []\nconcepts: []\nentities: []\nproject: []\nsources: []\ncontinues: []\ncontradicts: []\nsource_sha256: ""\nhuman_edited: false\nword_count: 0\n---\n\n# Síntesis\n`,
-    'moc.md': `---\nschema_version: 1\nuid: "moc_dominio"\nclass: "moc"\ntitle: "MOC - Dominio"\naliases: []\ncreated: 2026-01-01\nupdated: 2026-01-01\nstatus: "evergreen"\nconfidence: "high"\ndomain: "referencia_general"\ntags:\n  - "dom/referencia_general"\n  - "fmt/mapa"\nconcepts: []\nentities: []\nproject: []\nrelated: []\nhuman_edited: false\nword_count: 0\n---\n\n# MOC - Dominio\n`,
+    'source.md': `---\nschema_version: 2\nuid: "gpt_YYYY_MM_DD_id"\nclass: "source"\ntitle: "Título"\naliases: []\ncreated: 2026-01-01\nupdated: 2026-01-01\nstatus: "archived"\nconfidence: "medium"\ndomain: "referencia_general"\ntags:\n  - "dom/referencia_general"\n  - "fmt/consulta"\ntag_candidates: []\nparent: []\nconcepts: []\nentities: []\nproject: []\nrelated: []\ncontinues: []\ncontradicts: []\nsource_platform: "chatgpt"\nsource_id: ""\nsource_sha256: ""\nhuman_edited: false\nword_count: 0\n---\n\n# Título\n`,
+    'concept.md': `---\nschema_version: 2\nuid: "con_nombre"\nclass: "concept"\ntitle: "Concepto"\naliases: []\ncreated: 2026-01-01\nupdated: 2026-01-01\nstatus: "curated"\nconfidence: "high"\ndomain: "referencia_general"\ntags:\n  - "dom/referencia_general"\n  - "fmt/concepto"\ntag_candidates: []\nparent: []\nrelated: []\nsources: []\nentities: []\nproject: []\ncontradicts: []\nsource_sha256: ""\nhuman_edited: false\nword_count: 0\n---\n\n# Concepto\n`,
+    'entity.md': `---\nschema_version: 2\nuid: "ent_nombre"\nclass: "entity"\ntitle: "Entidad"\nentity_type: "herramienta"\naliases: []\ncreated: 2026-01-01\nupdated: 2026-01-01\nstatus: "curated"\nconfidence: "high"\ndomain: "referencia_general"\ntags:\n  - "dom/referencia_general"\n  - "fmt/entidad"\ntag_candidates: []\nparent: []\nconcepts: []\nrelated: []\nsources: []\nproject: []\nsource_sha256: ""\nhuman_edited: false\nword_count: 0\n---\n\n# Entidad\n`,
+    'project.md': `---\nschema_version: 2\nuid: "prj_nombre"\nclass: "project"\ntitle: "Proyecto"\naliases: []\ncreated: 2026-01-01\nupdated: 2026-01-01\nstatus: "curated"\nconfidence: "medium"\ndomain: "referencia_general"\ntags:\n  - "dom/referencia_general"\n  - "fmt/proyecto"\ntag_candidates: []\nparent: []\nconcepts: []\nentities: []\nsources: []\nrelated: []\nsource_sha256: ""\nhuman_edited: false\nword_count: 0\n---\n\n# Proyecto\n`,
+    'synthesis.md': `---\nschema_version: 2\nuid: "syn_nombre"\nclass: "synthesis"\ntitle: "Síntesis"\naliases: []\ncreated: 2026-01-01\nupdated: 2026-01-01\nstatus: "curated"\nconfidence: "medium"\ndomain: "referencia_general"\ntags:\n  - "dom/referencia_general"\n  - "fmt/sintesis"\ntag_candidates: []\nparent: []\nconcepts: []\nentities: []\nproject: []\nsources: []\ncontinues: []\ncontradicts: []\nsource_sha256: ""\nhuman_edited: false\nword_count: 0\n---\n\n# Síntesis\n`,
+    'moc.md': `---\nschema_version: 2\nuid: "moc_dominio"\nclass: "moc"\ntitle: "MOC - Dominio"\naliases: []\ncreated: 2026-01-01\nupdated: 2026-01-01\nstatus: "evergreen"\nconfidence: "high"\ndomain: "referencia_general"\ntags:\n  - "dom/referencia_general"\n  - "fmt/mapa"\nconcepts: []\nentities: []\nproject: []\nrelated: []\nhuman_edited: false\nword_count: 0\n---\n\n# MOC - Dominio\n`,
   };
   for (const [name, content] of Object.entries(templates)) {
     fs.writeFileSync(path.join(metaDir, 'templates', name), content, 'utf8');
@@ -313,7 +313,7 @@ views:
   const baseSources = `filters:
   and:
     - file.folder.startsWith("90_Fuentes/gpt")
-    - class == "source_chat"
+    - class == "source"
 views:
   - type: table
     name: "Fuentes ChatGPT"
@@ -356,7 +356,7 @@ function loadIngestManifest(manifestPath) {
     }
   }
   return {
-    schema_version: 1,
+    schema_version: 2,
     updated_at: new Date().toISOString(),
     sources: {},
     notes: {},
@@ -365,6 +365,9 @@ function loadIngestManifest(manifestPath) {
 
 function writeProtectedNote(manifest, vaultDir, relPath, metaObj, body, mtimeSec) {
   const absPath = path.join(vaultDir, relPath);
+  if (metaObj.uid && !metaObj.id) metaObj.id = metaObj.uid;
+  if (!metaObj.source_id) metaObj.source_id = String(metaObj.id ?? metaObj.uid ?? '');
+  if (!metaObj.source_sha256) metaObj.source_sha256 = sha256Hex(body);
   const content = formatFlatYaml(metaObj) + body;
   const nextHash = sha256Hex(content);
   const prev = manifest.notes[relPath];
@@ -501,10 +504,11 @@ function classifyChat(chat, compiledAliases, allowedTagsSet) {
     if (t && allowedTagsSet.has(t) && !tags.includes(t) && tags.length < 5) tags.push(t);
   };
   pushTag(`dom/${domain}`);
-  if (bestSubTag) pushTag(bestSubTag);
+  if (bestSubTag) { /* subtemas van a tag_candidates en v2 */ }
   if (secondaryDomain) pushTag(`dom/${secondaryDomain}`);
   pushTag(fmtTag);
-  if (chat.hasSecretsRedacted) pushTag('rev/sensible_redactado');
+  pushTag('reg/conversacion');
+  if (chat.hasSecretsRedacted) pushTag('estado/archived');
 
   const topTerms = Array.from(tf.entries())
     .filter(([t, c]) => t.length >= 4 && c >= 2)
@@ -670,7 +674,7 @@ function buildFtsAndGraphOutputs(vaultDir, indexedRecords, futureConcepts) {
       label: `? ${fut}`,
       class: 'future_concept',
       domain: 'referencia_general',
-      tags: ['rev/pendiente'],
+      tags: ['estado/pendiente'],
       infoDensity: 0.12,
       isFuture: true,
     });
@@ -697,7 +701,7 @@ function buildFtsAndGraphOutputs(vaultDir, indexedRecords, futureConcepts) {
   fs.writeFileSync(
     path.join(indexDir, 'indice.json'),
     JSON.stringify({
-      schema_version: 1,
+      schema_version: 2,
       generated_at: new Date().toISOString(),
       node_count: nodes.length,
       edge_count: edges.length,
@@ -714,8 +718,15 @@ function main() {
   const t0 = Date.now();
   const args = parseArgs(process.argv);
 
-  const taxonomy = loadJson(path.join(__dirname, 'taxonomy', 'tags.json'));
-  const aliasesDict = loadJson(path.join(__dirname, 'taxonomy', 'aliases.json'));
+  const taxonomy = loadJson(path.join(__dirname, '../../schema/tags-v2.json'));
+  const aliasesV2 = loadJson(path.join(__dirname, '../../schema/aliases-v2.json'));
+  const aliasesLegacy = loadJson(path.join(__dirname, 'taxonomy', 'aliases.json'));
+  const aliasesDict = {
+    ...aliasesLegacy,
+    entities: aliasesV2.entities,
+    concepts: aliasesLegacy.concepts,
+    schema_version: 2,
+  };
   const allowedTagsSet = new Set(taxonomy.tags);
   const compiledAliases = compileAliasMatchers(aliasesDict);
 
@@ -1080,9 +1091,9 @@ function main() {
       const continues = prevPartName ? [`[[${prevPartName}]]`] : ch.continuesLinks;
 
       const meta = {
-        schema_version: 1,
+        schema_version: 2,
         uid: partUid,
-        class: 'source_chat',
+        class: 'source',
         title: isMulti ? `${ch.title} (Parte ${pIdx + 1}/${parts.length})` : ch.title,
         aliases: [],
         created: ch.createdDate,
@@ -1138,7 +1149,7 @@ function main() {
       indexedRecords.push({
         uid: partUid,
         basename: partName,
-        class: 'source_chat',
+        class: 'source',
         title: meta.title,
         domain: meta.domain,
         status: meta.status,
@@ -1168,7 +1179,7 @@ function main() {
     batchRequests.push(
       JSON.stringify({
         custom_id: `enrich::${ch.baseUid}`,
-        schema_target: 'source_chat.v1',
+        schema_target: 'ontology-v2',
         allowed_domains: taxonomy.domains,
         allowed_tags: taxonomy.tags,
         input: {
@@ -1214,7 +1225,7 @@ function main() {
     const updated = reg.latestDate >= created ? reg.latestDate : created;
     const srcSha = sha256Hex(uniqSources.join('|'));
 
-    const tags = [`dom/${reg.domain}`, 'fmt/concepto', 'rev/destilado'].filter((t) => allowedTagsSet.has(t));
+    const tags = [`dom/${reg.domain}`, 'fmt/concepto', 'estado/curated'].filter((t) => allowedTagsSet.has(t));
     const body = [
       `# ${canon}`,
       '',
@@ -1229,7 +1240,7 @@ function main() {
     ].join('\n');
 
     const meta = {
-      schema_version: 1,
+      schema_version: 2,
       uid,
       class: 'concept',
       title: canon,
@@ -1298,7 +1309,7 @@ function main() {
     const updated = reg.latestDate >= created ? reg.latestDate : created;
     const srcSha = sha256Hex(uniqSources.join('|'));
 
-    const tags = [`dom/${reg.domain}`, 'fmt/entidad', 'rev/destilado'].filter((t) => allowedTagsSet.has(t));
+    const tags = [`dom/${reg.domain}`, 'fmt/entidad', 'estado/curated'].filter((t) => allowedTagsSet.has(t));
     const body = [
       `# ${canon}`,
       '',
@@ -1311,7 +1322,7 @@ function main() {
     ].join('\n');
 
     const meta = {
-      schema_version: 1,
+      schema_version: 2,
       uid,
       class: 'entity',
       title: canon,
@@ -1376,7 +1387,7 @@ function main() {
     const updated = prj.latestDate >= created ? prj.latestDate : created;
     const srcSha = sha256Hex(uniqSources.join('|'));
 
-    const tags = [`dom/${prj.domain}`, 'fmt/proyecto', 'rev/pendiente'].filter((t) => allowedTagsSet.has(t));
+    const tags = [`dom/${prj.domain}`, 'fmt/proyecto', 'estado/pendiente'].filter((t) => allowedTagsSet.has(t));
     const body = [
       `# ${prj.title}`,
       '',
@@ -1388,7 +1399,7 @@ function main() {
     ].join('\n');
 
     const meta = {
-      schema_version: 1,
+      schema_version: 2,
       uid: prj.uid,
       class: 'project',
       title: prj.title,
@@ -1464,7 +1475,7 @@ function main() {
 
     const created = ch.createdDate;
     const updated = ch.updatedDate >= created ? ch.updatedDate : created;
-    const tags = [`dom/${ch.cls.domain}`, ch.cls.bestSubTag, 'fmt/sintesis', 'rev/pendiente'].filter(
+    const tags = [`dom/${ch.cls.domain}`, ch.cls.bestSubTag, 'fmt/sintesis', 'estado/pendiente'].filter(
       (t) => t && allowedTagsSet.has(t),
     );
 
@@ -1484,7 +1495,7 @@ function main() {
     ].join('\n');
 
     const meta = {
-      schema_version: 1,
+      schema_version: 2,
       uid,
       class: 'synthesis',
       title: synName,
@@ -1554,7 +1565,7 @@ function main() {
     const dates = chats.map((c) => c.createdDate).sort();
     const created = dates[0] ?? todayIso;
     const updated = todayIso >= created ? todayIso : created;
-    const tags = [`dom/${dom}`, 'fmt/mapa', 'rev/validado'].filter((t) => allowedTagsSet.has(t));
+    const tags = [`dom/${dom}`, 'fmt/mapa', 'estado/validado'].filter((t) => allowedTagsSet.has(t));
 
     const body = [
       `# ${mocName}`,
@@ -1568,7 +1579,7 @@ function main() {
     ].join('\n');
 
     const meta = {
-      schema_version: 1,
+      schema_version: 2,
       uid,
       class: 'moc',
       title: mocName,

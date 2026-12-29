@@ -193,8 +193,37 @@ export function computeFocusAndLensMasks(
     return null;
   }
 
-  // Prioridad 5: Global
+  // Prioridad 5: Global + filtros de clase / predicado tipado
   nf.fill(1.0);
+
+  const classFilter = filters.enabledClasses;
+  if (classFilter && classFilter.length > 0) {
+    const allowed = new Set(classFilter);
+    for (let i = 0; i < N; i++) {
+      const cls = dataset.nodes[i]?.ontologyClass;
+      if (cls && !allowed.has(cls)) nf[i] = 0.0;
+    }
+  }
+
+  const predFilter = filters.enabledPredicates;
+  if (predFilter && predFilter.length > 0) {
+    const allowedPred = new Set(predFilter);
+    for (let e = 0; e < E; e++) {
+      const pred = dataset.edges[e]?.predicate;
+      if (pred && !allowedPred.has(pred)) {
+        ef[e * 2] = 0.0;
+      }
+    }
+  }
+
+  if (classFilter && classFilter.length > 0) {
+    for (let e = 0; e < E; e++) {
+      const s = b.edgeSources[e]!;
+      const t = b.edgeTargets[e]!;
+      if (nf[s]! < 0.5 || nf[t]! < 0.5) ef[e * 2] = 0.0;
+    }
+  }
+
   return null;
 }
 

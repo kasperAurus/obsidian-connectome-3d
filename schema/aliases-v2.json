@@ -1,0 +1,44 @@
+{
+  "schema_version": 2,
+  "never_merge": [
+    ["YouTube", "Spotify"],
+    ["YouTube", "Instagram"],
+    ["YouTube", "TikTok"],
+    ["Spotify", "Instagram"],
+    ["Spotify", "TikTok"],
+    ["Instagram", "TikTok"],
+    ["Gemini", "Antigravity"],
+    ["Cursor", "VS Code"],
+    ["Cursor", "Visual Studio Code"],
+    ["ChatGPT", "Claude"],
+    ["ChatGPT", "Gemini"],
+    ["Claude", "Gemini"]
+  ],
+  "entities": [
+    { "canonical": "Obsidian", "entity_type": "herramienta", "domain": "productividad_sistemas", "aliases": ["obsidian", "obsidian md"] },
+    { "canonical": "ChatGPT", "entity_type": "modelo_ia", "domain": "ia_modelos", "aliases": ["chatgpt", "gpt-4", "gpt-4o", "openai"] },
+    { "canonical": "Claude", "entity_type": "modelo_ia", "domain": "ia_modelos", "aliases": ["claude", "anthropic"] },
+    { "canonical": "Gemini", "entity_type": "modelo_ia", "domain": "ia_modelos", "aliases": ["gemini", "google gemini"] },
+    { "canonical": "Antigravity", "entity_type": "herramienta", "domain": "ia_modelos", "aliases": ["antigravity", "google antigravity"] },
+    { "canonical": "YouTube", "entity_type": "plataforma", "domain": "escritura_comunicacion", "aliases": ["youtube"] },
+    { "canonical": "Spotify", "entity_type": "plataforma", "domain": "diseno_creatividad", "aliases": ["spotify"] },
+    { "canonical": "Instagram", "entity_type": "plataforma", "domain": "escritura_comunicacion", "aliases": ["instagram"] },
+    { "canonical": "TikTok", "entity_type": "plataforma", "domain": "escritura_comunicacion", "aliases": ["tiktok"] },
+    { "canonical": "Cursor", "entity_type": "herramienta", "domain": "ia_modelos", "aliases": ["cursor ide", "cursor editor"] },
+    { "canonical": "VS Code", "entity_type": "herramienta", "domain": "ingenieria_software", "aliases": ["vs code", "vscode", "visual studio code"] },
+    { "canonical": "Python", "entity_type": "lenguaje", "domain": "ingenieria_software", "aliases": ["python", "python3"] },
+    { "canonical": "TypeScript", "entity_type": "lenguaje", "domain": "ingenieria_software", "aliases": ["typescript"] },
+    { "canonical": "JavaScript", "entity_type": "lenguaje", "domain": "ingenieria_software", "aliases": ["javascript", "nodejs"] },
+    { "canonical": "SQLite", "entity_type": "tecnologia", "domain": "ingenieria_software", "aliases": ["sqlite", "fts5"] },
+    { "canonical": "GitHub", "entity_type": "plataforma", "domain": "ingenieria_software", "aliases": ["github"] },
+    { "canonical": "Notion", "entity_type": "herramienta", "domain": "productividad_sistemas", "aliases": ["notion"] }
+  ],
+  "noisy_unigrams": [
+    "hola", "gracias", "claro", "bueno", "ok", "okay", "please", "thanks",
+    "usuario", "asistente", "chat", "mensaje", "texto", "cosa", "tema"
+  ],
+  "noisy_ngrams": [
+    "de la", "en el", "por favor", "me puedes", "quiero que", "como hacer",
+    "a continuacion", "en este", "lo siguiente"
+  ]
+}

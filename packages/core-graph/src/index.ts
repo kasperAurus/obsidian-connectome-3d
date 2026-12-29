@@ -1,4 +1,14 @@
 export * from './types';
+export * from './ontology';
+export {
+  buildUndirectedNeighborSets,
+  cocitationScore,
+  cosineSimilarity,
+} from './cocitation';
+export {
+  packNewNodesAtEnd,
+  computeNewNodeStartIndex,
+} from './incremental';
 export {
   allocateSimulationBuffers,
   hexToRgbNormalized,
