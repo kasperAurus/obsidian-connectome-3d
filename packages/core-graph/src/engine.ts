@@ -285,8 +285,8 @@ export class ConnectomeEngine {
     this.renderer?.uploadDataset(dataset);
     this.simulation?.load(dataset);
     this.simulation?.setLayoutVisuals?.({
-      leafOrbit: this.theme.leafOrbit ?? 0.80,
-      edgeBundling: this.theme.edgeBundling ?? 0.68,
+      leafOrbit: this.theme.leafOrbit ?? DEFAULT_THEME_CONFIG.leafOrbit ?? 0.00,
+      edgeBundling: this.theme.edgeBundling ?? DEFAULT_THEME_CONFIG.edgeBundling ?? 0.90,
     });
 
     // Arranque en frío: encuadrar todo el grafo respetando los márgenes del HUD.
@@ -508,8 +508,8 @@ export class ConnectomeEngine {
     }
     if (patch.leafOrbit !== undefined || patch.edgeBundling !== undefined) {
       const layoutPatch: { leafOrbit?: number; edgeBundling?: number } = {};
-      if (patch.leafOrbit !== undefined) layoutPatch.leafOrbit = this.theme.leafOrbit ?? 0.80;
-      if (patch.edgeBundling !== undefined) layoutPatch.edgeBundling = this.theme.edgeBundling ?? 0.68;
+      if (patch.leafOrbit !== undefined) layoutPatch.leafOrbit = this.theme.leafOrbit ?? DEFAULT_THEME_CONFIG.leafOrbit ?? 0.00;
+      if (patch.edgeBundling !== undefined) layoutPatch.edgeBundling = this.theme.edgeBundling ?? DEFAULT_THEME_CONFIG.edgeBundling ?? 0.90;
       this.simulation?.setLayoutVisuals?.(layoutPatch);
     }
   }
@@ -583,8 +583,8 @@ export class ConnectomeEngine {
     if (this.dataset) {
       this.simulation.load(this.dataset);
       this.simulation.setLayoutVisuals?.({
-        leafOrbit: this.theme.leafOrbit ?? 0.80,
-        edgeBundling: this.theme.edgeBundling ?? 0.68,
+        leafOrbit: this.theme.leafOrbit ?? DEFAULT_THEME_CONFIG.leafOrbit ?? 0.00,
+        edgeBundling: this.theme.edgeBundling ?? DEFAULT_THEME_CONFIG.edgeBundling ?? 0.90,
       });
     }
   }

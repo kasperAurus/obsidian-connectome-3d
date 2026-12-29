@@ -57,6 +57,7 @@ export { FlatOctreePool } from './simulation/octree';
 export {
   updateClusterCentroids,
   computeHierarchicalEdgeBundling,
+  dampCubicControlPoints,
   deterministicCentroidNormal,
   evalCubicBezier,
   evalQuadraticMid,

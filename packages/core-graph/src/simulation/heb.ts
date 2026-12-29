@@ -426,6 +426,83 @@ function fitCubicLeastSquares(
 const c1Scratch = new Float32Array(3);
 const c2Scratch = new Float32Array(3);
 
+function softClampMag(len: number, knee: number, limit: number): number {
+  if (len <= knee || limit <= knee + 1e-6) return len;
+  const span = limit - knee;
+  const excess = len - knee;
+  return knee + span * (excess / (excess + span));
+}
+
+function softClampAxial(val: number, lo: number, hi: number): number {
+  if (val > hi) {
+    const span = Math.max(0.05, (hi - lo) * 0.22);
+    const ex = val - hi;
+    return hi + span * (ex / (ex + span));
+  }
+  if (val < lo) {
+    const span = Math.max(0.05, (hi - lo) * 0.22);
+    const ex = lo - val;
+    return lo - span * (ex / (ex + span));
+  }
+  return val;
+}
+
+/**
+ * Amortiguación C¹ suave del sobreimpulso de puntos de control cúbicos (Runge overshoot)
+ * para garantizar arcos exteriores orgánicos sin horquillas ni quiebres de 90° incluso
+ * con curvatura 1.40 y bundling 0.90.
+ */
+export function dampCubicControlPoints(
+  p0x: number,
+  p0y: number,
+  p0z: number,
+  p3x: number,
+  p3y: number,
+  p3z: number,
+  c1: Float32Array,
+  c2: Float32Array,
+): void {
+  const vx = p3x - p0x;
+  const vy = p3y - p0y;
+  const vz = p3z - p0z;
+  const chordLen = Math.hypot(vx, vy, vz);
+  if (chordLen < 1e-6) return;
+
+  const invLen = 1 / chordLen;
+  const ux = vx * invLen;
+  const uy = vy * invLen;
+  const uz = vz * invLen;
+
+  const dampOne = (
+    cx: number,
+    cy: number,
+    cz: number,
+    ctrl: Float32Array,
+    isSecond: boolean,
+  ): void => {
+    const dx = ctrl[0]! - cx;
+    const dy = ctrl[1]! - cy;
+    const dz = ctrl[2]! - cz;
+    const ax = dx * ux + dy * uy + dz * uz;
+    const px = dx - ux * ax;
+    const py = dy - uy * ax;
+    const pz = dz - uz * ax;
+
+    const pLen = Math.hypot(px, py, pz);
+    const pScale = pLen > 1e-6 ? softClampMag(pLen, chordLen * 0.48, chordLen * 0.84) / pLen : 1;
+    const minAx = isSecond ? -chordLen * 0.46 : -chordLen * 0.24;
+    const maxAx = isSecond ? chordLen * 0.24 : chordLen * 0.46;
+    const axClamped = softClampAxial(ax, minAx, maxAx);
+
+    ctrl[0] = cx + ux * axClamped + px * pScale;
+    ctrl[1] = cy + uy * axClamped + py * pScale;
+    ctrl[2] = cz + uz * axClamped + pz * pScale;
+  };
+
+  dampOne(p0x + vx / 3, p0y + vy / 3, p0z + vz / 3, c1, false);
+  dampOne(p0x + (2 * vx) / 3, p0y + (2 * vy) / 3, p0z + (2 * vz) / 3, c2, true);
+}
+
 function computeCubicControlPoints(
   edgeCount: number,
   edgeSources: Uint32Array,
@@ -529,6 +606,7 @@ function computeCubicControlPoints(
 
     holtenSmooth(polyCount);
     fitCubicLeastSquares(polyCount, p0x, p0y, p0z, p3x, p3y, p3z, c1Scratch, c2Scratch);
+    dampCubicControlPoints(p0x, p0y, p0z, p3x, p3y, p3z, c1Scratch, c2Scratch);
 
     const s = edgeBundling * (1 - 0.35 * clamp01(w));
     const chord1x = p0x + (p3x - p0x) / 3;

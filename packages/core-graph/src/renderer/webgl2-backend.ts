@@ -690,10 +690,10 @@ export class WebGL2RendererBackend implements IRendererBackend {
     const sphereStyle = theme.sphereStyle ?? 1;
     const nodeSizeScale = theme.nodeSizeScale ?? 1.0;
     const hubScale = theme.hubScale ?? 1.0;
-    const idleBright = theme.restBrightness ?? 0.38;
-    const colorInt = theme.colorSaturation ?? 1.18;
-    const opacity = theme.opacity ?? 0.88;
-    const fogDensity = theme.fogDensity ?? 0.42;
+    const idleBright = theme.restBrightness ?? 1.00;
+    const colorInt = theme.colorSaturation ?? 1.80;
+    const opacity = theme.opacity ?? 1.00;
+    const fogDensity = theme.fogDensity ?? 0.49;
     const coreGradient = theme.coreGradient ?? 0.78;
     const paletteMode = resolveEffectivePaletteMode(theme);
     const noPastel = resolveNoPastel(paletteMode);
@@ -719,7 +719,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       Boolean(filters.roiMode) ||
       Boolean(filters.radarMode) ||
       (filters.pathNodeIndices !== undefined && filters.pathNodeIndices.length >= 2);
-    const edgeDensity = filters.edgeBudget ?? 0.90;
+    const edgeDensity = filters.edgeBudget ?? 1.00;
     const camDist = Math.hypot(
       camera.position[0] - camera.target[0],
       camera.position[1] - camera.target[1],
@@ -729,7 +729,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       ? ds.buffers.edgeCount
       : Math.max(0, Math.floor(ds.buffers.edgeCount * edgeDensity));
     const camTier = camDist > 420 ? 2 : camDist > MACRO_CAM_DIST ? 1 : 0;
-    const thinning = theme.edgeThinning ?? 0.70;
+    const thinning = theme.edgeThinning ?? 1.00;
     if (
       camTier !== this.lastCamTier ||
       edgeBudget !== this.lastEdgeBudget ||
@@ -812,16 +812,16 @@ export class WebGL2RendererBackend implements IRendererBackend {
       gl.uniform1f(this.uEdge.uPulses!, pulses);
       gl.uniform1f(this.uEdge.uFogDensity!, fogDensity);
       gl.uniform1f(this.uEdge.uAdditiveMode!, additive);
-      gl.uniform1f(this.uEdge.uEdgeWidth!, theme.edgeWidth ?? 0.72);
+      gl.uniform1f(this.uEdge.uEdgeWidth!, theme.edgeWidth ?? 1.18);
       gl.uniform1f(this.uEdge.uEdgeHierarchy!, theme.edgeHierarchy ?? 0.72);
       gl.uniform1f(this.uEdge.uEdgeColorVar!, theme.edgeColorVar ?? 0.55);
       gl.uniform1f(this.uEdge.uEdgeDensity!, edgeDensity);
       gl.uniform1f(this.uEdge.uHdrMode!, useHdrPass ? 1.0 : 0.0);
       gl.uniform1f(this.uEdge.uCoreGradient!, coreGradient);
       gl.uniform1f(this.uEdge.uNoPastel!, noPastel);
-      gl.uniform1f(this.uEdge.uUseCubic!, (theme.edgeBundling ?? 0.68) > 1e-6 ? 1.0 : 0.0);
+      gl.uniform1f(this.uEdge.uUseCubic!, (theme.edgeBundling ?? 0.90) > 1e-6 ? 1.0 : 0.0);
       gl.uniform1f(this.uEdge.uCamDist!, camDist);
-      gl.uniform1f(this.uEdge.uEdgeThinning!, theme.edgeThinning ?? 0.70);
+      gl.uniform1f(this.uEdge.uEdgeThinning!, theme.edgeThinning ?? 1.00);
       gl.uniform1f(this.uEdge.uDepthAtten!, phase3c.uDepthAtten);
       gl.uniform1f(this.uEdge.uSynapticPulse!, phase3c.uSynapticPulse);
       gl.uniform1f(this.uEdge.uSynapticPulseSpeed!, theme.synapticPulseSpeed ?? 0.55);

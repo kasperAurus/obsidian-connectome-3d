@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   DEFAULT_THEME_CONFIG,
   EDGE_FRAGMENT_SHADER,
+  EDGE_VERTEX_SHADER,
   HUB_FRAGMENT_SHADER,
   HUB_VERTEX_SHADER,
   POINTS_FRAGMENT_SHADER,
@@ -11,8 +12,10 @@ import {
   bloomSoftKneeWeight,
   composeBloomedHdr,
   computeMeanNodeCentroidDistance,
+  dampCubicControlPoints,
   depthAttenuationT,
   depthBrightnessFactor,
+  evalCubicBezier,
   getColorPalette,
   holoRingOpacity,
   hubCentrality,
@@ -45,7 +48,7 @@ function zeroPhase3cTheme(): GraphThemeConfig {
 }
 
 describe('Fase 3C · defaults y paridad con 3B', () => {
-  it('expone defaults de Fase 3C y deja colorPalette en cosmic', () => {
+  it('expone defaults de Fase 3C con preset visual verificado y colorPalette cosmic', () => {
     assert.equal(DEFAULT_THEME_CONFIG.hubHierarchy, 0.60);
     assert.equal(DEFAULT_THEME_CONFIG.synapticPulse, 0.45);
     assert.equal(DEFAULT_THEME_CONFIG.holoRings, 0.50);
@@ -54,9 +57,15 @@ describe('Fase 3C · defaults y paridad con 3B', () => {
     assert.equal(DEFAULT_THEME_CONFIG.bloomThreshold, 0.85);
     assert.equal(DEFAULT_THEME_CONFIG.colorPalette, 'cosmic');
     assert.equal(DEFAULT_THEME_CONFIG.visualTheme, 'cosmic');
-    assert.equal(DEFAULT_THEME_CONFIG.edgeBundling, 0.68);
-    assert.equal(DEFAULT_THEME_CONFIG.leafOrbit, 0.80);
-    assert.equal(DEFAULT_THEME_CONFIG.edgeThinning, 0.70);
+    assert.equal(DEFAULT_THEME_CONFIG.edgeCurvature, 1.40);
+    assert.equal(DEFAULT_THEME_CONFIG.edgeBundling, 0.90);
+    assert.equal(DEFAULT_THEME_CONFIG.leafOrbit, 0.00);
+    assert.equal(DEFAULT_THEME_CONFIG.edgeThinning, 1.00);
+    assert.equal(DEFAULT_THEME_CONFIG.restBrightness, 1.00);
+    assert.equal(DEFAULT_THEME_CONFIG.colorSaturation, 1.80);
+    assert.equal(DEFAULT_THEME_CONFIG.opacity, 1.00);
+    assert.equal(DEFAULT_THEME_CONFIG.edgeWidth, 1.18);
+    assert.equal(DEFAULT_THEME_CONFIG.fogDensity, 0.49);
   });
 
   it('con todos los controles 3C en 0 produce uniformes nulos (paridad 3B)', () => {
@@ -231,5 +240,41 @@ describe('Fase 3C · fuentes GLSL', () => {
     assert.equal(blob.includes('uHubHierarchy'), true);
     assert.equal(blob.includes('uDepthAtten'), true);
     assert.equal(blob.includes('uBloom'), true);
+    assert.equal(EDGE_VERTEX_SHADER.includes('dampCubicControl'), true);
+  });
+});
+
+describe('Fase 3C · arcos cúbicos suaves anti-kinks', () => {
+  it('amortigua sobreimpulso extremo de puntos de control sin producir quiebres ni retrocesos', () => {
+    const c1 = new Float32Array([-180, 260, 0]);
+    const c2 = new Float32Array([280, 260, 0]);
+    dampCubicControlPoints(0, 0, 0, 100, 0, 0, c1, c2);
+
+    // Control points quedan acotados suavemente respecto a la cuerda (L=100)
+    assert.ok(c1[0]! > -10 && c1[0]! < 90, `c1.x=${c1[0]}`);
+    assert.ok(c2[0]! > 10 && c2[0]! < 110, `c2.x=${c2[0]}`);
+    assert.ok(c1[1]! < 90 && c2[1]! < 90, `c1.y=${c1[1]} c2.y=${c2[1]}`);
+
+    // Evaluar la curva en 24 segmentos: ningún ángulo consecutivo debe formar quiebre agudo (>35°)
+    const pts: Array<[number, number, number]> = [];
+    const tmp = new Float32Array(3);
+    for (let i = 0; i <= 24; i++) {
+      evalCubicBezier(0, 0, 0, c1[0]!, c1[1]!, c1[2]!, c2[0]!, c2[1]!, c2[2]!, 100, 0, 0, i / 24, tmp);
+      pts.push([tmp[0]!, tmp[1]!, tmp[2]!]);
+    }
+    let maxTurnDeg = 0;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const a = pts[i - 1]!;
+      const b = pts[i]!;
+      const c = pts[i + 1]!;
+      const v1x = b[0] - a[0]; const v1y = b[1] - a[1]; const v1z = b[2] - a[2];
+      const v2x = c[0] - b[0]; const v2y = c[1] - b[1]; const v2z = c[2] - b[2];
+      const l1 = Math.hypot(v1x, v1y, v1z);
+      const l2 = Math.hypot(v2x, v2y, v2z);
+      const cos = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y + v1z * v2z) / (l1 * l2)));
+      const deg = (Math.acos(cos) * 180) / Math.PI;
+      if (deg > maxTurnDeg) maxTurnDeg = deg;
+    }
+    assert.ok(maxTurnDeg < 25, `ángulo máximo entre segmentos demasiado agudo: ${maxTurnDeg.toFixed(1)}°`);
   });
 });

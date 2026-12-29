@@ -162,6 +162,7 @@ html, body {
 .tab-btn.active { background: var(--accent-soft); border-color: rgba(56,189,248,0.45); color: #e0f2fe; }
 
 .panel-body { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 11px 12px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.16) transparent; -webkit-overflow-scrolling: touch; }
+.panel-footer { flex-shrink: 0; padding: 8px 12px 10px; border-top: 1px solid rgba(255,255,255,0.08); background: rgba(7, 10, 17, 0.55); }
 .tab-pane { display: none; }
 .tab-pane.active { display: block; }
 

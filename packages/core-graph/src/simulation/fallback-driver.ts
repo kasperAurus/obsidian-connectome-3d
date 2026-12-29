@@ -1,5 +1,6 @@
 import { rgbNormalizedToHex } from '../buffers';
 import {
+  DEFAULT_THEME_CONFIG,
   DEFAULT_TOPOLOGY_CONFIG,
   NodeFlag,
   type AuditReport,
@@ -53,8 +54,8 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
   private disposed = false;
   private _state: SimulationState = 'idle';
   private _energy = 0;
-  private leafOrbit = 0.80;
-  private edgeBundling = 0.68;
+  private leafOrbit = DEFAULT_THEME_CONFIG.leafOrbit ?? 0.00;
+  private edgeBundling = DEFAULT_THEME_CONFIG.edgeBundling ?? 0.90;
   private preOrbitPositions: Float32Array | null = null;
   private layoutVisualsTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingLeafOrbitDirty = false;

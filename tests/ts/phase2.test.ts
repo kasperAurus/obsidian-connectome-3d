@@ -6,7 +6,9 @@ import {
   DEFAULT_TOPOLOGY_CONFIG,
   DEFAULT_WEIGHT_PARAMS,
   EDGE_BEZIER_SEGMENTS,
+  EDGE_BEZIER_SEGMENTS_MACRO,
   EDGE_BEZIER_VERTS,
+  EDGE_BEZIER_VERTS_MACRO,
   applyGalaxiaEstelarLayout,
   applyVisualPalette,
   clampAdditiveEnergy,
@@ -25,32 +27,35 @@ import {
   type VisualThemeId,
 } from '../../packages/core-graph/src/index.ts';
 
-describe('defaults afinados de Fase 1', () => {
-  it('arranca en frío con el balance visual validado de Kendall', () => {
+describe('defaults afinados del preset verificado', () => {
+  it('arranca en frío con el preset visual y físico bloqueado', () => {
     assert.equal(DEFAULT_FILTER_STATE.lensMode, 'topics');
     assert.equal(DEFAULT_WEIGHT_PARAMS.deltaTag, 0.65);
-    assert.equal(DEFAULT_TOPOLOGY_CONFIG.ka, 0.60);
-    assert.equal(DEFAULT_TOPOLOGY_CONFIG.kr, 30.0);
-    assert.equal(DEFAULT_TOPOLOGY_CONFIG.gamma1, 1.25);
+    assert.equal(DEFAULT_TOPOLOGY_CONFIG.ka, 0.80);
+    assert.equal(DEFAULT_TOPOLOGY_CONFIG.kr, 60.0);
+    assert.equal(DEFAULT_TOPOLOGY_CONFIG.gamma1, 2.00);
     assert.equal(DEFAULT_TOPOLOGY_CONFIG.gamma0, 2.25);
-    assert.equal(DEFAULT_TOPOLOGY_CONFIG.ktax, 0.014);
+    assert.equal(DEFAULT_TOPOLOGY_CONFIG.thetaCold, 1.35);
+    assert.equal(DEFAULT_TOPOLOGY_CONFIG.ktax, 0.030);
     assert.equal(DEFAULT_TOPOLOGY_CONFIG.layoutMode, 'organic');
-    assert.equal(DEFAULT_FILTER_STATE.minEdgeWeight, 0.28);
-    assert.equal(DEFAULT_FILTER_STATE.edgeBudget, 0.90);
+    assert.equal(DEFAULT_FILTER_STATE.minEdgeWeight, 0.00);
+    assert.equal(DEFAULT_FILTER_STATE.edgeBudget, 1.00);
     assert.equal(DEFAULT_THEME_CONFIG.backgroundColorHex, '#000000');
     assert.equal(DEFAULT_THEME_CONFIG.sphereStyle, 1);
     assert.equal(DEFAULT_THEME_CONFIG.colorPalette, 'cosmic');
     assert.equal(DEFAULT_THEME_CONFIG.useAdditiveBlending, true);
-    assert.equal(DEFAULT_THEME_CONFIG.edgeWidth, 0.72);
+    assert.equal(DEFAULT_THEME_CONFIG.edgeWidth, 1.18);
     assert.equal(DEFAULT_THEME_CONFIG.baseDpr, 2.0);
     assert.equal(DEFAULT_THEME_CONFIG.galaxiaEstelar ?? false, false);
   });
 });
 
 describe('hilos Bézier de alta resolución', () => {
-  it('usa 16 segmentos de cinta screen-space (34 vértices)', () => {
-    assert.equal(EDGE_BEZIER_SEGMENTS, 16);
-    assert.equal(EDGE_BEZIER_VERTS, 34);
+  it('usa 24 segmentos Meso/Micro (50 vértices) y 16 en Macro (34 vértices)', () => {
+    assert.equal(EDGE_BEZIER_SEGMENTS, 24);
+    assert.equal(EDGE_BEZIER_VERTS, 50);
+    assert.equal(EDGE_BEZIER_SEGMENTS_MACRO, 16);
+    assert.equal(EDGE_BEZIER_VERTS_MACRO, 34);
   });
 });
 

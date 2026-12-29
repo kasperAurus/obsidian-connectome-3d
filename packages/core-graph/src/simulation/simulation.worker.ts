@@ -1,4 +1,5 @@
 import {
+  DEFAULT_THEME_CONFIG,
   DEFAULT_TOPOLOGY_CONFIG,
   NodeFlag,
   type TopologySimConfig,
@@ -393,8 +394,8 @@ function handleInitGraph(msg: Extract<WorkerInboundMsg, { type: 'INIT_GRAPH' }>)
     seed,
     paused: false,
     sparePositionBuffer: null,
-    leafOrbit: msg.leafOrbit ?? 0.80,
-    edgeBundling: msg.edgeBundling ?? 0.68,
+    leafOrbit: msg.leafOrbit ?? DEFAULT_THEME_CONFIG.leafOrbit ?? 0.00,
+    edgeBundling: msg.edgeBundling ?? DEFAULT_THEME_CONFIG.edgeBundling ?? 0.90,
     preOrbitPositions: null,
     orbitsApplied: false,
   };

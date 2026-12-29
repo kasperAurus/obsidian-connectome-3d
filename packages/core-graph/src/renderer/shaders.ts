@@ -13,9 +13,9 @@
  *  EdgeKindFlag: EXPLICIT=1, EMBED=2, SHARED_TAG=4, SEMANTIC=8, BIDIRECTIONAL=16, FUTURE_LINK=32
  */
 
-export const EDGE_BEZIER_SEGMENTS = 16;
+export const EDGE_BEZIER_SEGMENTS = 24;
 export const EDGE_BEZIER_VERTS = (EDGE_BEZIER_SEGMENTS + 1) * 2;
-export const EDGE_BEZIER_SEGMENTS_MACRO = 8;
+export const EDGE_BEZIER_SEGMENTS_MACRO = 16;
 export const EDGE_BEZIER_VERTS_MACRO = (EDGE_BEZIER_SEGMENTS_MACRO + 1) * 2;
 
 const LENS_GLSL_FN = `
@@ -166,6 +166,43 @@ void cullRibbon() {
   vFoc = 0.0;
 }
 
+vec3 softClampOffset(vec3 v, float knee, float limit) {
+  float len = length(v);
+  if (len <= knee || limit <= knee + 0.0001) return v;
+  float span = limit - knee;
+  float excess = len - knee;
+  float damped = knee + span * (excess / (excess + span));
+  return v * (damped / len);
+}
+
+float softClampSigned(float val, float lo, float hi) {
+  if (val > hi) {
+    float span = max(0.05, (hi - lo) * 0.22);
+    float ex = val - hi;
+    return hi + span * (ex / (ex + span));
+  }
+  if (val < lo) {
+    float span = max(0.05, (hi - lo) * 0.22);
+    float ex = lo - val;
+    return lo - span * (ex / (ex + span));
+  }
+  return val;
+}
+
+vec3 dampCubicControl(vec3 p0, vec3 p1, vec3 chordPt, vec3 rawCtrl, float curv, bool isSecond) {
+  vec3 chordVec = p1 - p0;
+  float chordLen = max(length(chordVec), 0.001);
+  vec3 uDir = chordVec / chordLen;
+  vec3 d = (rawCtrl - chordPt) * curv;
+  float ax = dot(d, uDir);
+  vec3 perp = d - uDir * ax;
+  perp = softClampOffset(perp, chordLen * 0.48, chordLen * 0.84);
+  float minAx = isSecond ? (-chordLen * 0.46) : (-chordLen * 0.24);
+  float maxAx = isSecond ? (chordLen * 0.24) : (chordLen * 0.46);
+  ax = softClampSigned(ax, minAx, maxAx);
+  return chordPt + uDir * ax + perp;
+}
+
 void main() {
   int c0 = clamp(int(aMeta.y + 0.5), 0, 15);
   int c1 = clamp(int(aMeta.z + 0.5), 0, 15);
@@ -215,15 +252,16 @@ void main() {
   if (uUseCubic > 0.5) {
     vec3 chord1 = p0 + (p1 - p0) / 3.0;
     vec3 chord2 = p0 + 2.0 * (p1 - p0) / 3.0;
-    vec3 bezC1 = mix(chord1, aPc, curv);
-    vec3 bezC2 = mix(chord2, aPc2, curv);
+    vec3 bezC1 = dampCubicControl(p0, p1, chord1, aPc, curv, false);
+    vec3 bezC2 = dampCubicControl(p0, p1, chord2, aPc2, curv, true);
     float it2 = it * it;
     float t2 = t * t;
     pos = it2 * it * p0 + 3.0 * it2 * t * bezC1 + 3.0 * it * t2 * bezC2 + t2 * t * p1;
     tang = 3.0 * it2 * (bezC1 - p0) + 6.0 * it * t * (bezC2 - bezC1) + 3.0 * t2 * (p1 - bezC2);
   } else {
     vec3 mid = (p0 + p1) * 0.5;
-    vec3 ctrl = mix(mid, aPc, curv);
+    float chordLen = max(length(p1 - p0), 0.001);
+    vec3 ctrl = mid + softClampOffset((aPc - mid) * curv, chordLen * 0.50, chordLen * 0.88);
     pos = it * it * p0 + 2.0 * it * t * ctrl + t * t * p1;
     tang = 2.0 * it * (ctrl - p0) + 2.0 * t * (p1 - ctrl);
   }
