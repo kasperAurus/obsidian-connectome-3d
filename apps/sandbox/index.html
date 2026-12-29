@@ -27,7 +27,7 @@
       </button>
       <button class="hud-btn" id="btn-quick-sphere" title="Cambiar estilo de esfera">
         <span class="sphere-dot-icon" id="quick-sphere-dot"></span>
-        <span id="quick-sphere-label">Vidrio</span>
+        <span id="quick-sphere-label">Luz</span>
       </button>
       <button class="hud-btn" id="btn-quick-inject" title="Inyectar +50 notas (Evolución Incremental)">+50<span class="hide-xs"> notas</span></button>
       <button class="hud-btn icon-only" id="btn-reset" title="Vista global">↺</button>
@@ -158,24 +158,24 @@
         <div class="group-block">
           <h3 class="group-title">Parámetros LinLog + Barnes-Hut 3D</h3>
           <div class="slider-row">
-            <div class="slider-head"><span class="slider-label">Atracción LinLog (k_a)</span><span class="slider-val" id="val-ka">0.20</span></div>
-            <div class="slider-wrap"><input type="range" id="ctrl-ka" min="0.20" max="2.50" step="0.05" value="0.20" /></div>
+            <div class="slider-head"><span class="slider-label">Atracción LinLog (k_a)</span><span class="slider-val" id="val-ka">0.60</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-ka" min="0.20" max="2.50" step="0.02" value="0.60" /></div>
           </div>
           <div class="slider-row">
-            <div class="slider-head"><span class="slider-label">Repulsión Barnes-Hut (k_r)</span><span class="slider-val" id="val-kr">43.0</span></div>
-            <div class="slider-wrap"><input type="range" id="ctrl-kr" min="4.0" max="60.0" step="1.0" value="43.0" /></div>
+            <div class="slider-head"><span class="slider-label">Repulsión Barnes-Hut (k_r)</span><span class="slider-val" id="val-kr">30.0</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-kr" min="4.0" max="60.0" step="1.0" value="30.0" /></div>
           </div>
           <div class="slider-row">
-            <div class="slider-head"><span class="slider-label">Resolución Leiden (γ₁)</span><span class="slider-val" id="val-gamma1">1.60</span></div>
-            <div class="slider-wrap"><input type="range" id="ctrl-gamma1" min="0.35" max="1.60" step="0.05" value="1.60" /></div>
+            <div class="slider-head"><span class="slider-label">Resolución Leiden (γ₁)</span><span class="slider-val" id="val-gamma1">1.25</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-gamma1" min="0.35" max="2.20" step="0.05" value="1.25" /></div>
           </div>
           <div class="slider-row">
-            <div class="slider-head"><span class="slider-label">Precisión Octree (θ)</span><span class="slider-val" id="val-theta">0.75</span></div>
-            <div class="slider-wrap"><input type="range" id="ctrl-theta" min="0.45" max="1.35" step="0.05" value="0.75" /></div>
+            <div class="slider-head"><span class="slider-label">Precisión Octree (θ)</span><span class="slider-val" id="val-theta">0.80</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-theta" min="0.45" max="1.35" step="0.05" value="0.80" /></div>
           </div>
           <div class="slider-row">
-            <div class="slider-head"><span class="slider-label">Sesgo de campo (k_tax)</span><span class="slider-val" id="val-ktax">0.000</span></div>
-            <div class="slider-wrap"><input type="range" id="ctrl-ktax" min="0.000" max="0.030" step="0.002" value="0.000" /></div>
+            <div class="slider-head"><span class="slider-label">Sesgo de campo (k_tax)</span><span class="slider-val" id="val-ktax">0.014</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-ktax" min="0.000" max="0.030" step="0.002" value="0.014" /></div>
           </div>
         </div>
 
@@ -214,11 +214,12 @@
         <div class="group-block">
           <h3 class="group-title">Estilo de esfera (GPU)</h3>
           <div class="seg-grid-5" style="margin-bottom:9px;">
-            <button class="seg-btn active" data-sphere="0">Vidrio</button>
-            <button class="seg-btn" data-sphere="1">Luz</button>
+            <button class="seg-btn" data-sphere="0">Vidrio</button>
+            <button class="seg-btn active" data-sphere="1">Luz</button>
             <button class="seg-btn" data-sphere="2">Blanco</button>
             <button class="seg-btn" data-sphere="3">Anillo</button>
             <button class="seg-btn" data-sphere="4">Mate</button>
+            <button class="seg-btn" data-sphere="5">Agujero</button>
           </div>
           <div class="matcap-row">
             <canvas id="matcap-preview" width="64" height="64"></canvas>
@@ -251,8 +252,8 @@
         <div class="group-block">
           <h3 class="group-title">Tema visual y Galaxia Estelar</h3>
           <div class="seg-grid-4" style="margin-bottom:7px;">
-            <button class="seg-btn active" data-theme="obsidian">Obsidiana</button>
-            <button class="seg-btn" data-theme="cosmic">Cósmica</button>
+            <button class="seg-btn" data-theme="obsidian">Obsidiana</button>
+            <button class="seg-btn active" data-theme="cosmic">Cósmica</button>
             <button class="seg-btn" data-theme="metallic">Metálica</button>
             <button class="seg-btn" data-theme="blackhole">Agujeros</button>
           </div>
@@ -264,40 +265,44 @@
         <div class="group-block">
           <h3 class="group-title">Calibración lumínica (sin quemado)</h3>
           <div class="slider-row">
-            <div class="slider-head"><span class="slider-label">Brillo en reposo</span><span class="slider-val" id="val-brightness">0.33</span></div>
-            <div class="slider-wrap"><input type="range" id="ctrl-brightness" min="0.15" max="1.00" step="0.01" value="0.33" /></div>
+            <div class="slider-head"><span class="slider-label">Brillo en reposo</span><span class="slider-val" id="val-brightness">0.38</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-brightness" min="0.15" max="1.00" step="0.01" value="0.38" /></div>
           </div>
           <div class="slider-row">
-            <div class="slider-head"><span class="slider-label">Intensidad de color</span><span class="slider-val" id="val-saturation">1.35×</span></div>
-            <div class="slider-wrap"><input type="range" id="ctrl-saturation" min="0.80" max="1.80" step="0.05" value="1.35" /></div>
+            <div class="slider-head"><span class="slider-label">Intensidad de color</span><span class="slider-val" id="val-saturation">1.18×</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-saturation" min="0.80" max="1.80" step="0.05" value="1.18" /></div>
           </div>
           <div class="slider-row">
-            <div class="slider-head"><span class="slider-label">Opacidad de red</span><span class="slider-val" id="val-opacity">0.86</span></div>
-            <div class="slider-wrap"><input type="range" id="ctrl-opacity" min="0.30" max="1.00" step="0.02" value="0.86" /></div>
+            <div class="slider-head"><span class="slider-label">Opacidad de red</span><span class="slider-val" id="val-opacity">0.88</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-opacity" min="0.30" max="1.00" step="0.02" value="0.88" /></div>
           </div>
           <div class="seg-grid-2" style="margin-top:6px;">
-            <button class="seg-btn active" data-blend="chromatic">Cromática</button>
-            <button class="seg-btn" data-blend="additive">Aditiva</button>
+            <button class="seg-btn" data-blend="chromatic">Cromática</button>
+            <button class="seg-btn active" data-blend="additive">Aditiva</button>
           </div>
         </div>
 
         <div class="group-block">
           <h3 class="group-title">Fibras HEB, Niebla y Presupuesto</h3>
           <div class="slider-row">
-            <div class="slider-head"><span class="slider-label">Curvatura HEB</span><span class="slider-val" id="val-curv">0.68</span></div>
-            <div class="slider-wrap"><input type="range" id="ctrl-curv" min="0.00" max="1.20" step="0.04" value="0.68" /></div>
+            <div class="slider-head"><span class="slider-label">Curvatura HEB</span><span class="slider-val" id="val-curv">1.05</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-curv" min="0.00" max="1.40" step="0.05" value="1.05" /></div>
           </div>
           <div class="slider-row">
-            <div class="slider-head"><span class="slider-label">Niebla de profundidad 3D</span><span class="slider-val" id="val-fog">0.32</span></div>
-            <div class="slider-wrap"><input type="range" id="ctrl-fog" min="0.00" max="0.90" step="0.02" value="0.32" /></div>
+            <div class="slider-head"><span class="slider-label">Grosor de fibras</span><span class="slider-val" id="val-edge-width">0.72×</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-edge-width" min="0.30" max="2.20" step="0.02" value="0.72" /></div>
           </div>
           <div class="slider-row">
-            <div class="slider-head"><span class="slider-label">Presupuesto de fibras</span><span class="slider-val" id="val-budget">72%</span></div>
-            <div class="slider-wrap"><input type="range" id="ctrl-budget" min="20" max="100" step="4" value="72" /></div>
+            <div class="slider-head"><span class="slider-label">Niebla de profundidad 3D</span><span class="slider-val" id="val-fog">0.42</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-fog" min="0.00" max="0.90" step="0.02" value="0.42" /></div>
           </div>
           <div class="slider-row">
-            <div class="slider-head"><span class="slider-label">Umbral fuerza w_ij</span><span class="slider-val" id="val-min-weight">0.12</span></div>
-            <div class="slider-wrap"><input type="range" id="ctrl-min-weight" min="0.00" max="0.90" step="0.01" value="0.12" /></div>
+            <div class="slider-head"><span class="slider-label">Presupuesto de fibras</span><span class="slider-val" id="val-budget">90%</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-budget" min="20" max="100" step="4" value="90" /></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span class="slider-label">Umbral fuerza w_ij</span><span class="slider-val" id="val-min-weight">0.28</span></div>
+            <div class="slider-wrap"><input type="range" id="ctrl-min-weight" min="0.00" max="0.90" step="0.01" value="0.28" /></div>
           </div>
           <div class="toggle-grid" style="margin-top:6px;">
             <button class="toggle-btn active" id="tgl-breath"><span>Respiración</span><span class="ind"></span></button>

@@ -65,6 +65,7 @@ export {
   type StepPhysicsResult,
 } from './simulation/linlog';
 export { runTopologicalAudit, type AuditInput } from './simulation/audit';
+export { applyPeripheralComponentPull } from './simulation/islands';
 export {
   BarnesHutWorkerDriver,
   type BarnesHutDriverCallbacks,
@@ -88,6 +89,8 @@ export {
   HUB_FRAGMENT_SHADER,
   WIRE_VERTEX_SHADER,
   WIRE_FRAGMENT_SHADER,
+  TONEMAP_VERTEX_SHADER,
+  TONEMAP_FRAGMENT_SHADER,
 } from './renderer/shaders';
 export { WebGL2RendererBackend } from './renderer/webgl2-backend';
 export {

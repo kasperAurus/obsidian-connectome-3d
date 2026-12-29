@@ -121,9 +121,13 @@ export class SemanticLabelOverlay {
     // 1. Nivel Macro y Meso: centroides de comunidades emergentes
     if (zoomTier !== 'Micro' || filters.roiMode) {
       ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
-      for (let k = 0; k < clusters.length; k++) {
-        const c = clusters[k];
-        if (!c || c.enabled === false) continue;
+      const order = clusters
+        .map((c, k) => ({ c, k }))
+        .filter((x) => x.c && x.c.enabled !== false)
+        .sort((a, b) => (b.c!.memberCount ?? 0) - (a.c!.memberCount ?? 0) || a.k - b.k);
+      for (const item of order) {
+        const k = item.k;
+        const c = item.c!;
         if (filters.roiMode && !c.roiSelected) continue;
         const cx = dataset.visualCentroids && dataset.visualCentroids.length >= (k + 1) * 3
           ? dataset.visualCentroids[k * 3]!
@@ -149,10 +153,11 @@ export class SemanticLabelOverlay {
         }
         const sx = p[0]!;
         const sy = p[1]!;
-        if (sx < 32 || sx > viewW - 32 || sy < 46 || sy > viewH - 36) continue;
+        if (sx < 18 || sx > viewW - 18 || sy < 36 || sy > viewH - 24) continue;
 
         const w = ctx.measureText(c.label).width + 14;
-        if (collides(sx, sy, w, 18)) continue;
+        if (zoomTier !== 'Macro' && collides(sx, sy, w, 18)) continue;
+        if (zoomTier === 'Macro' && collides(sx, sy, w * 0.72, 14)) continue;
         placed.push({ x: sx, y: sy, w, h: 18 });
 
         ctx.fillStyle = 'rgba(4, 7, 14, 0.72)';
@@ -183,10 +188,11 @@ export class SemanticLabelOverlay {
       const isPath = f > 3.5;
       const isSel = i === selIdx;
       const isHub = ((flags[i] ?? 0) & NodeFlag.HUB) !== 0;
+      const isTag = (node.label ?? '').startsWith('#') || node.ontologyClass === 'tag';
 
       if (!isPath && !isSel) {
         if (hasPath) continue;
-        if (zoomTier === 'Macro' && f < 2.2) continue;
+        if (zoomTier === 'Macro' && f < 2.2 && !isHub && !isTag) continue;
         if (
           zoomTier === 'Meso' &&
           !isHub &&
@@ -205,7 +211,7 @@ export class SemanticLabelOverlay {
         y - camera.position[1],
         z - camera.position[2],
       );
-      if (!isPath && !isSel && d > (zoomTier === 'Micro' ? 145 : 255)) continue;
+      if (!isPath && !isSel && d > (zoomTier === 'Micro' ? 145 : zoomTier === 'Macro' ? 340 : 280)) continue;
 
       if (!projectWorldToScreen(viewProj, x, y, z, viewW, viewH, p)) continue;
       const sx = p[0]!;
@@ -216,7 +222,8 @@ export class SemanticLabelOverlay {
         (isPath ? 2000 : 0) +
         (isSel ? 1500 : 0) +
         (f > 1.8 ? 400 : 0) +
-        (isHub ? 140 : 0) -
+        (isHub ? 140 : 0) +
+        (isTag ? 90 : 0) -
         d;
       candidates.push({ prio, idx: i, sx, sy, isPath });
     }
@@ -224,7 +231,8 @@ export class SemanticLabelOverlay {
     candidates.sort((a, b) => b.prio - a.prio);
 
     ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
-    for (let c = 0; c < candidates.length && placed.length < maxLabels; c++) {
+    const budget = zoomTier === 'Macro' ? Math.max(maxLabels, clusters.length + 8) : maxLabels;
+    for (let c = 0; c < candidates.length && placed.length < budget; c++) {
       const item = candidates[c]!;
       const text = nodes[item.idx]?.label ?? '';
       if (!text) continue;

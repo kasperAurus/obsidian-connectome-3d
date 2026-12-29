@@ -26,22 +26,31 @@ import {
 } from '../../packages/core-graph/src/index.ts';
 
 describe('defaults afinados de Fase 1', () => {
-  it('conserva Temas, #Tags 0.90, k_a 0.20, k_r 43, γ₁ 1.60 y fondo negro', () => {
+  it('arranca en frío con el balance visual validado de Kendall', () => {
     assert.equal(DEFAULT_FILTER_STATE.lensMode, 'topics');
-    assert.equal(DEFAULT_WEIGHT_PARAMS.deltaTag, 0.90);
-    assert.equal(DEFAULT_TOPOLOGY_CONFIG.ka, 0.20);
-    assert.equal(DEFAULT_TOPOLOGY_CONFIG.kr, 43.0);
-    assert.equal(DEFAULT_TOPOLOGY_CONFIG.gamma1, 1.60);
+    assert.equal(DEFAULT_WEIGHT_PARAMS.deltaTag, 0.65);
+    assert.equal(DEFAULT_TOPOLOGY_CONFIG.ka, 0.60);
+    assert.equal(DEFAULT_TOPOLOGY_CONFIG.kr, 30.0);
+    assert.equal(DEFAULT_TOPOLOGY_CONFIG.gamma1, 1.25);
+    assert.equal(DEFAULT_TOPOLOGY_CONFIG.gamma0, 2.25);
+    assert.equal(DEFAULT_TOPOLOGY_CONFIG.ktax, 0.014);
+    assert.equal(DEFAULT_TOPOLOGY_CONFIG.layoutMode, 'organic');
+    assert.equal(DEFAULT_FILTER_STATE.minEdgeWeight, 0.28);
+    assert.equal(DEFAULT_FILTER_STATE.edgeBudget, 0.90);
     assert.equal(DEFAULT_THEME_CONFIG.backgroundColorHex, '#000000');
-    assert.equal(DEFAULT_THEME_CONFIG.visualTheme ?? 'obsidian', 'obsidian');
+    assert.equal(DEFAULT_THEME_CONFIG.sphereStyle, 1);
+    assert.equal(DEFAULT_THEME_CONFIG.colorPalette, 'cosmic');
+    assert.equal(DEFAULT_THEME_CONFIG.useAdditiveBlending, true);
+    assert.equal(DEFAULT_THEME_CONFIG.edgeWidth, 0.72);
+    assert.equal(DEFAULT_THEME_CONFIG.baseDpr, 2.0);
     assert.equal(DEFAULT_THEME_CONFIG.galaxiaEstelar ?? false, false);
   });
 });
 
 describe('hilos Bézier de alta resolución', () => {
-  it('usa 16 segmentos (17 vértices) para curvas orgánicas nítidas', () => {
+  it('usa 16 segmentos de cinta screen-space (34 vértices)', () => {
     assert.equal(EDGE_BEZIER_SEGMENTS, 16);
-    assert.equal(EDGE_BEZIER_VERTS, 17);
+    assert.equal(EDGE_BEZIER_VERTS, 34);
   });
 });
 

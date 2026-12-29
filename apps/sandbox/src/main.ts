@@ -33,6 +33,7 @@ const SPHERE_STYLES: ReadonlyArray<{
   { id: 2, short: 'Blanco', name: 'Punto blanco', iconBg: '#ffffff' },
   { id: 3, short: 'Anillo', name: 'Anillo de cristal', iconBg: 'transparent' },
   { id: 4, short: 'Mate', name: 'Esfera mate', iconBg: '#38bdf8' },
+  { id: 5, short: 'Agujero', name: 'Agujero Negro', iconBg: 'radial-gradient(circle, #000000 52%, #D91E36 78%, transparent 100%)' },
 ];
 
 const LENS_ORDER: readonly LensMode[] = ['topics', 'recency', 'bridges', 'density', 'classes'];
@@ -414,8 +415,11 @@ class SandboxApp {
   }
 
   private setSphereStyle(id: SphereStyle, announce = false): void {
-    this.engine.updateTheme({ sphereStyle: id });
-    const info = SPHERE_STYLES[id]!;
+    this.engine.updateTheme({
+      sphereStyle: id,
+      visualTheme: id === 5 ? 'blackhole' : this.engine.getThemeConfig().visualTheme === 'blackhole' ? 'cosmic' : this.engine.getThemeConfig().visualTheme,
+    });
+    const info = SPHERE_STYLES.find((s) => s.id === id) ?? SPHERE_STYLES[1]!;
     byId<HTMLElement>('quick-sphere-label').textContent = info.short;
     const dot = byId<HTMLElement>('quick-sphere-dot');
     dot.style.background = info.iconBg;
@@ -557,7 +561,7 @@ class SandboxApp {
       this.setLens(next, true);
     });
     byId<HTMLButtonElement>('btn-quick-sphere').addEventListener('click', () => {
-      const cur = this.engine.getThemeConfig().sphereStyle ?? 0;
+      const cur = this.engine.getThemeConfig().sphereStyle ?? 1;
       this.setSphereStyle(((cur + 1) % SPHERE_STYLES.length) as SphereStyle, true);
     });
     byId<HTMLButtonElement>('btn-quick-inject').addEventListener('click', () =>
@@ -675,7 +679,12 @@ class SandboxApp {
         document.querySelectorAll<HTMLButtonElement>('[data-theme]').forEach((x) => x.classList.remove('active'));
         b.classList.add('active');
         const visualTheme = (b.dataset.theme ?? 'obsidian') as VisualThemeId;
-        this.engine.updateTheme({ visualTheme });
+        this.engine.updateTheme({
+          visualTheme,
+          colorPalette: visualTheme === 'metallic' ? 'metallic' : visualTheme === 'obsidian' ? 'oklch' : 'cosmic',
+          sphereStyle: visualTheme === 'blackhole' ? 5 : (this.engine.getThemeConfig().sphereStyle === 5 ? 1 : this.engine.getThemeConfig().sphereStyle),
+        });
+        if (visualTheme === 'blackhole') this.setSphereStyle(5);
         this.showToast(`Tema: ${b.textContent ?? visualTheme}`);
       });
     });
@@ -700,6 +709,7 @@ class SandboxApp {
     bindSimSlider('ctrl-saturation', 'val-saturation', (colorSaturation) => this.engine.updateTheme({ colorSaturation }), (v) => `${v.toFixed(2)}×`);
     bindSimSlider('ctrl-opacity', 'val-opacity', (opacity) => this.engine.updateTheme({ opacity }), (v) => v.toFixed(2));
     bindSimSlider('ctrl-curv', 'val-curv', (edgeCurvature) => this.engine.updateTheme({ edgeCurvature }), (v) => v.toFixed(2));
+    bindSimSlider('ctrl-edge-width', 'val-edge-width', (edgeWidth) => this.engine.updateTheme({ edgeWidth }), (v) => `${v.toFixed(2)}×`);
     bindSimSlider('ctrl-fog', 'val-fog', (fogDensity) => this.engine.updateTheme({ fogDensity }), (v) => v.toFixed(2));
     bindSimSlider('ctrl-budget', 'val-budget', (pct) => this.engine.updateFilters({ edgeBudget: pct / 100 }), (v) => `${Math.round(v)}%`);
     bindSimSlider('ctrl-min-weight', 'val-min-weight', (minEdgeWeight) => this.engine.updateFilters({ minEdgeWeight }), (v) => v.toFixed(2));

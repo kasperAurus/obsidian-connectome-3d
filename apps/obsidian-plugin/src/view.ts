@@ -46,6 +46,7 @@ const SPHERE_STYLES: ReadonlyArray<{
   { id: 2, short: 'Blanco', name: 'Punto blanco', iconBg: '#ffffff' },
   { id: 3, short: 'Anillo', name: 'Anillo de cristal', iconBg: 'transparent' },
   { id: 4, short: 'Mate', name: 'Esfera mate', iconBg: '#38bdf8' },
+  { id: 5, short: 'Agujero', name: 'Agujero Negro', iconBg: 'radial-gradient(circle, #000000 52%, #D91E36 78%, transparent 100%)' },
 ];
 
 const LENS_ORDER: readonly LensMode[] = ['topics', 'recency', 'bridges', 'density', 'classes'];
@@ -171,8 +172,15 @@ export class ConnectomeGraphView extends ItemView {
         edgeCurvature: settings.edgeCurvature,
         breathingAmplitude: settings.breathingEnabled ? 0.24 : 0,
         lodDebug: settings.lodDebug,
-        visualTheme: settings.visualTheme ?? 'obsidian',
+        visualTheme: settings.visualTheme ?? 'cosmic',
         galaxiaEstelar: settings.galaxiaEstelar ?? false,
+        colorPalette: settings.visualTheme === 'metallic' ? 'metallic' : 'cosmic',
+        edgeWidth: 0.72,
+        edgeHierarchy: 0.72,
+        edgeColorVar: 0.55,
+        hdrCoreSoften: 1.05,
+        coreGradient: 0.78,
+        baseDpr: 2.0,
       },
       filters: {
         lensMode: settings.lensMode,
@@ -628,8 +636,11 @@ export class ConnectomeGraphView extends ItemView {
   }
 
   private setSphereStyle(id: SphereStyle, announce = false): void {
-    this.engine?.updateTheme({ sphereStyle: id });
-    const info = SPHERE_STYLES[id] ?? SPHERE_STYLES[0]!;
+    this.engine?.updateTheme({
+      sphereStyle: id,
+      visualTheme: id === 5 ? 'blackhole' : (this.engine.getThemeConfig().visualTheme === 'blackhole' ? 'cosmic' : this.engine.getThemeConfig().visualTheme),
+    });
+    const info = SPHERE_STYLES.find((s) => s.id === id) ?? SPHERE_STYLES[1]!;
     if (this.sphereBtnEl) {
       const lbl = this.sphereBtnEl.querySelector('.c3d-sphere-label');
       if (lbl) lbl.textContent = info.short;
