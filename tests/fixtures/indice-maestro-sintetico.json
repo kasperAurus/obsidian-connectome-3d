@@ -1,0 +1,57 @@
+{
+  "schema": "connectome-v2.1",
+  "generated_at": "2026-01-01 00:00 UTC-6",
+  "nodes": [
+    {
+      "id": "ESC-0001",
+      "fname": "ESC-0001-pieza-sintetica-a",
+      "path": "60_Escritos/poesia/0000/ESC-0001-pieza-sintetica-a.md",
+      "class": "escrito",
+      "title": "Pieza sintética A",
+      "registro": "poesia",
+      "subtipo": "poema",
+      "tema_principal": "Tema de prueba",
+      "tags": ["dom/escrito", "fmt/poema"],
+      "concepts": ["CON-0001"],
+      "palabras_clave": ["alfa", "beta"],
+      "palabras": 120
+    },
+    {
+      "id": "CHAT-0001",
+      "fname": "CHAT-0001-chat-sintetico-b",
+      "path": "90_Fuentes/chat/0000/CHAT-0001-chat-sintetico-b.md",
+      "class": "source",
+      "titulo": "  Chat sintético B  ",
+      "registro": "conversacion",
+      "subtipo": "chat",
+      "tags": ["dom/fuente"],
+      "palabras": 300
+    },
+    {
+      "id": "CON-0001",
+      "fname": "CON-0001-concepto-sintetico",
+      "path": "20_Conceptos/CON-0001-concepto-sintetico.md",
+      "class": "concept",
+      "title": "",
+      "registro": "estructural",
+      "subtipo": "concept",
+      "tags": []
+    },
+    {
+      "id": "MOC-0001",
+      "fname": "MOC-0001-mapa-sintetico",
+      "path": "10_MOCs/MOC-0001-mapa-sintetico.md",
+      "class": "moc",
+      "registro": "estructural",
+      "tags": []
+    }
+  ],
+  "edges": [
+    { "source": "ESC-0001-pieza-sintetica-a", "target": "CON-0001-concepto-sintetico", "predicate": "concepts" },
+    { "source": "CHAT-0001-chat-sintetico-b", "target": "CON-0001-concepto-sintetico", "predicate": "concepts" },
+    { "source": "ESC-0001-pieza-sintetica-a", "target": "MOC-0001-mapa-sintetico", "predicate": "parent" },
+    { "source": "CHAT-0001", "target": "ESC-0001", "predicate": "related", "weight": 0.5 },
+    { "source": "ESC-0001", "target": "CHAT-0001", "predicate": "related" },
+    { "source": "ESC-0001", "target": "NO-EXISTE", "predicate": "related" }
+  ]
+}

@@ -7,6 +7,7 @@ import { ensureDatasetCsr, findShortestPathCSR } from './interaction/pathfinder'
 import { pickNodeAtScreen } from './interaction/picking';
 import { SemanticLabelOverlay } from './renderer/labels2d';
 import { WebGL2RendererBackend } from './renderer/webgl2-backend';
+import { applyGalaxiaEstelarLayout, getDisplayPositions } from './visual/galaxy';
 import {
   DEFAULT_CAMERA_STATE,
   DEFAULT_FILTER_STATE,
@@ -231,6 +232,7 @@ export class ConnectomeEngine {
     this.dataset = dataset;
 
     computeFocusAndLensMasks(dataset, this.filters);
+    this.rebuildVisualOverlay();
     this.renderer?.uploadDataset(dataset);
     this.simulation?.load(dataset);
 
@@ -239,7 +241,15 @@ export class ConnectomeEngine {
 
   public syncPositionsToRenderer(): void {
     if (!this.dataset || !this.renderer) return;
+    this.rebuildVisualOverlay();
     this.renderer.syncDynamicBuffers(this.dataset.buffers);
+  }
+
+  public refreshRendererDataset(dataset?: GraphDataset): void {
+    if (dataset) this.dataset = dataset;
+    if (!this.dataset) return;
+    this.rebuildVisualOverlay();
+    this.renderer?.uploadDataset(this.dataset);
   }
 
   public recomputeFocusMasks(): RoiBridgeDiagnostic | null {
@@ -286,7 +296,7 @@ export class ConnectomeEngine {
   public flyToNode(nodeIndex: number, dist = 16): void {
     if (!this.dataset || !this.orbit) return;
     if (nodeIndex < 0 || nodeIndex >= this.dataset.buffers.nodeCount) return;
-    const pos = this.dataset.buffers.nodePositions;
+    const pos = getDisplayPositions(this.dataset);
     this.orbit.flyTo(pos[nodeIndex * 3]!, pos[nodeIndex * 3 + 1]!, pos[nodeIndex * 3 + 2]!, dist);
   }
 
@@ -354,6 +364,43 @@ export class ConnectomeEngine {
     if (patch.baseDpr !== undefined) {
       this.resize();
     }
+    if (patch.galaxiaEstelar !== undefined) {
+      this.rebuildVisualOverlay();
+      this.syncPositionsToRenderer();
+    }
+  }
+
+  private rebuildVisualOverlay(): void {
+    if (!this.dataset) return;
+    if (!this.theme.galaxiaEstelar) {
+      this.dataset.visualPositions = undefined;
+      this.dataset.visualControlPoints = undefined;
+      this.dataset.visualCentroids = undefined;
+      return;
+    }
+    const b = this.dataset.buffers;
+    if (!this.dataset.visualPositions || this.dataset.visualPositions.length !== b.nodePositions.length) {
+      this.dataset.visualPositions = new Float32Array(b.nodePositions.length);
+    }
+    if (!this.dataset.visualControlPoints || this.dataset.visualControlPoints.length !== b.edgeControlPoints.length) {
+      this.dataset.visualControlPoints = new Float32Array(b.edgeControlPoints.length);
+    }
+    if (!this.dataset.visualCentroids || this.dataset.visualCentroids.length < 16 * 3) {
+      this.dataset.visualCentroids = new Float32Array(16 * 3);
+    }
+    applyGalaxiaEstelarLayout({
+      nodeCount: b.nodeCount,
+      positions: b.nodePositions,
+      clusterIds: b.nodeClusterIds,
+      clusterCount: Math.max(16, b.clusterCount),
+      outPositions: this.dataset.visualPositions,
+      outCentroids: this.dataset.visualCentroids,
+      edgeCount: b.edgeCount,
+      edgeSources: b.edgeSources,
+      edgeTargets: b.edgeTargets,
+      edgeControlPoints: b.edgeControlPoints,
+      outControlPoints: this.dataset.visualControlPoints,
+    });
   }
 
   public setCameraState(patch: Partial<CameraState>): void {

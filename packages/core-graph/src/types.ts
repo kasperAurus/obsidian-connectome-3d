@@ -18,7 +18,16 @@ export type FocusMode = 'global' | 'sphere' | 'neighborhood';
 
 export type LensMode = 'topics' | 'recency' | 'bridges' | 'density' | 'classes';
 
-export type SphereStyle = 0 | 1 | 2 | 3 | 4;
+/** 0=Vidrio, 1=Luz, 2=Blanco, 3=Anillo, 4=Mate, 5=Agujero Negro */
+export type SphereStyle = 0 | 1 | 2 | 3 | 4 | 5;
+
+export type VisualThemeId = 'obsidian' | 'cosmic' | 'metallic' | 'blackhole';
+
+export type ColorPaletteMode = 'cosmic' | 'metallic' | 'stellar' | 'oklch';
+
+export type LayoutMode = 'organic' | 'galactic';
+
+export type TagNodeMode = 'off' | 'classic' | 'selective';
 
 /** Bitmask para `GraphSimulationBuffers.nodeFlags` (Uint8Array). */
 export const NodeFlag = {
@@ -82,6 +91,8 @@ export interface GraphNode {
   registro?: string;
   sourceId?: string;
   sourceSha256?: string;
+  /** ID de registro de clasificación (`ESC-0001`, `CHAT-0001`, …), independiente de la etiqueta visible. */
+  registryId?: string;
   typedOutgoing?: Array<{ predicate: string; targetId: string; targetLabel: string }>;
   typedIncoming?: Array<{ predicate: string; sourceId: string; sourceLabel: string }>;
 }
@@ -168,6 +179,10 @@ export interface GraphDataset {
   clusters: FieldCluster[];
   buffers: GraphSimulationBuffers;
   csr?: CsrAdjacency;
+  /** Overlay visual (Galaxia Estelar). El layout físico permanece en `buffers.nodePositions`. */
+  visualPositions?: Float32Array;
+  visualControlPoints?: Float32Array;
+  visualCentroids?: Float32Array;
   generatedAt: number;
   ontologyVersion?: number;
   indiceMeta?: {
@@ -235,6 +250,15 @@ export interface GraphThemeConfig {
   lodDebug?: boolean;
   baseDpr?: number;
   injectPulse?: number;
+  visualTheme?: VisualThemeId;
+  galaxiaEstelar?: boolean;
+  hdrExposure?: number;
+  edgeWidth?: number;
+  edgeHierarchy?: number;
+  edgeColorVar?: number;
+  hdrCoreSoften?: number;
+  colorPalette?: ColorPaletteMode;
+  coreGradient?: number;
 }
 
 export interface TopologySimConfig {
@@ -251,6 +275,7 @@ export interface TopologySimConfig {
   maxDisp: number;
   maxTicksGenesis: number;
   maxTicksIncremental: number;
+  layoutMode?: LayoutMode;
 }
 
 export interface AuditReport {
@@ -373,19 +398,20 @@ export interface ISimulationDriver {
 }
 
 export const DEFAULT_TOPOLOGY_CONFIG: TopologySimConfig = {
-  ka: 0.20,
-  kr: 43.0,
+  ka: 0.60,
+  kr: 30.0,
   epsR: 1.8,
-  kg: 0.18,
-  gamma1: 1.60,
-  gamma0: 1.60,
-  thetaHot: 1.05,
-  thetaCold: 0.75,
-  ktax: 0.0,
+  kg: 0.24,
+  gamma1: 1.25,
+  gamma0: 2.25,
+  thetaHot: 1.00,
+  thetaCold: 0.80,
+  ktax: 0.014,
   kAnchor: 0.45,
   maxDisp: 8.0,
   maxTicksGenesis: 320,
   maxTicksIncremental: 80,
+  layoutMode: 'organic',
 };
 
 export const DEFAULT_CAMERA_STATE: CameraState = {
@@ -399,7 +425,7 @@ export const DEFAULT_CAMERA_STATE: CameraState = {
 };
 
 export const DEFAULT_FILTER_STATE: GraphFilterState = {
-  minEdgeWeight: 0.12,
+  minEdgeWeight: 0.28,
   enabledClusterIds: null,
   focusMode: 'global',
   focusNodeIndex: null,
@@ -417,13 +443,13 @@ export const DEFAULT_FILTER_STATE: GraphFilterState = {
   roiClusterIndices: [],
   radarMode: false,
   pathNodeIndices: [],
-  edgeBudget: 0.72,
+  edgeBudget: 0.90,
 };
 
 export const DEFAULT_THEME_CONFIG: GraphThemeConfig = {
   backgroundColorHex: '#000000',
-  useAdditiveBlending: false,
-  edgeCurvature: 0.68,
+  useAdditiveBlending: true,
+  edgeCurvature: 1.05,
   globalOpacityRange: [0.06, 0.30],
   focusOpacityRange: [0.86, 1.0],
   nodeSizeRange: [0.68, 3.8],
@@ -432,24 +458,33 @@ export const DEFAULT_THEME_CONFIG: GraphThemeConfig = {
   synapticPulseSpeed: 0.55,
   synapticPulseIntensity: 1.15,
   labelMaxDistance: 260,
-  sphereStyle: 0,
+  sphereStyle: 1,
   nodeSizeScale: 1.0,
   hubScale: 1.0,
-  restBrightness: 0.33,
-  colorSaturation: 1.35,
-  opacity: 0.86,
-  fogDensity: 0.32,
+  restBrightness: 0.38,
+  colorSaturation: 1.18,
+  opacity: 0.88,
+  fogDensity: 0.42,
   lodDebug: false,
-  baseDpr: 1.25,
+  baseDpr: 2.0,
   injectPulse: 0.0,
+  visualTheme: 'cosmic',
+  galaxiaEstelar: false,
+  hdrExposure: 1.08,
+  edgeWidth: 0.72,
+  edgeHierarchy: 0.72,
+  edgeColorVar: 0.55,
+  hdrCoreSoften: 1.05,
+  colorPalette: 'cosmic',
+  coreGradient: 0.78,
   defaultClusterPalette: [
-    '#38BDF8',
-    '#A855F7',
-    '#F97316',
-    '#2DD4BF',
-    '#F43F5E',
-    '#FACC15',
-    '#60A5FA',
-    '#34D399',
+    '#D91E36',
+    '#1D56E8',
+    '#E07800',
+    '#009E73',
+    '#7A28E6',
+    '#008FA8',
+    '#C43E1C',
+    '#D4A00A',
   ],
 };

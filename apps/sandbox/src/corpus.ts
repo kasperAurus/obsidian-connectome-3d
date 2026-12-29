@@ -323,12 +323,159 @@ export function generateOrganicCorpus(totalNodes: number, seed = 202650): GraphD
     };
   });
 
-  return {
+  const base: GraphDataset = {
     schemaVersion: 1,
     datasetId: `sandbox:organic:${totalNodes}:${seed}`,
     nodes,
     edges,
     clusters,
+    buffers,
+    csr: csrData.full,
+    generatedAt: Date.now(),
+  };
+  return materializeClassicTagNodes(base, 0.65);
+}
+
+/** Materializa `#tags` como nodos visibles (modo classic) con peso IDF. */
+export function materializeClassicTagNodes(base: GraphDataset, tagEdgeWeight = 0.65): GraphDataset {
+  const baseN = base.buffers.nodeCount;
+  const realCount = base.nodes.filter((n) => !n.isFuture).length;
+  const tagMembers = new Map<string, number[]>();
+
+  for (let i = 0; i < baseN; i++) {
+    const node = base.nodes[i];
+    if (!node || node.isFuture || !Array.isArray(node.tags)) continue;
+    const seen = new Set<string>();
+    for (const raw of node.tags) {
+      const clean = String(raw ?? '').trim().replace(/^#/, '').toLowerCase();
+      if (!clean || seen.has(clean)) continue;
+      seen.add(clean);
+      const list = tagMembers.get(clean) ?? [];
+      list.push(i);
+      tagMembers.set(clean, list);
+    }
+  }
+
+  const selected = Array.from(tagMembers.entries()).filter(([, members]) => members.length >= 2);
+  if (selected.length === 0) return base;
+
+  const rng = createDeterministicRng(902107 ^ baseN);
+  const oldB = base.buffers;
+  const tagCount = selected.length;
+  const totalN = baseN + tagCount;
+  const newNodes: GraphNode[] = base.nodes.map((n) => ({ ...n }));
+  const extraEdges: GraphEdge[] = [];
+  const tagPos = new Float32Array(tagCount * 3);
+  const tagFlags = new Uint8Array(tagCount);
+  const tagInfo = new Float32Array(tagCount);
+  const tagRec = new Float32Array(tagCount);
+  const logDenom = Math.log(Math.max(3, realCount + 1));
+  const baseWeight = Math.max(0.05, Math.min(1, tagEdgeWeight));
+
+  for (let k = 0; k < tagCount; k++) {
+    const [tag, members] = selected[k]!;
+    const idx = baseN + k;
+    const idfRatio = Math.max(0.14, Math.min(1.0, Math.log((realCount + 1) / (members.length + 1)) / logDenom));
+    const isSubTag = tag.startsWith('sub/');
+    const isDomTag = tag.startsWith('dom/');
+    const isUmbrella = /^(fmt|rev)\//.test(tag) || members.length > realCount * 0.14;
+    const umbrellaScale = isSubTag ? 1.08 : isDomTag ? 0.36 : isUmbrella ? 0.10 : 0.78;
+    const wEdge = Math.max(0.06, Math.min(0.92, baseWeight * idfRatio * umbrellaScale));
+
+    let bx = 0;
+    let by = 0;
+    let bz = 0;
+    for (const mi of members) {
+      bx += oldB.nodePositions[mi * 3]!;
+      by += oldB.nodePositions[mi * 3 + 1]!;
+      bz += oldB.nodePositions[mi * 3 + 2]!;
+      extraEdges.push({
+        index: 0,
+        sourceIndex: mi,
+        targetIndex: idx,
+        weight: wEdge,
+        kindFlags: EdgeKindFlag.SHARED_TAG | EdgeKindFlag.EXPLICIT_LINK,
+      });
+    }
+    const inv = 1 / Math.max(1, members.length);
+    tagPos[k * 3] = bx * inv + (rng() - 0.5) * 8;
+    tagPos[k * 3 + 1] = by * inv + (rng() - 0.5) * 8;
+    tagPos[k * 3 + 2] = bz * inv + (rng() - 0.5) * 8;
+
+    const isHubTag = members.length >= 16;
+    if (isHubTag) tagFlags[k] = NodeFlag.HUB;
+    tagInfo[k] = isUmbrella ? 0.18 : Math.min(0.88, 0.32 + Math.log1p(members.length) / 9);
+    tagRec[k] = 0.72;
+
+    newNodes.push({
+      index: idx,
+      id: `tag:${tag}`,
+      label: `#${tag}`,
+      clusterId: 0,
+      ontologyClass: 'tag',
+      domain: 'Tag',
+      tags: [`#${tag}`],
+      degree: members.length,
+      isHub: isHubTag,
+      recency: tagRec[k],
+      infoDensity: tagInfo[k],
+    });
+  }
+
+  const allEdges = [...base.edges, ...extraEdges].sort((a, b) => b.weight - a.weight);
+  const totalE = allEdges.length;
+  const buffers = allocateSimulationBuffers(totalN, totalE, Math.max(16, base.clusters.length));
+  buffers.nodePositions.set(oldB.nodePositions, 0);
+  buffers.nodePositions.set(tagPos, baseN * 3);
+  buffers.nodeFlags.set(oldB.nodeFlags, 0);
+  buffers.nodeFlags.set(tagFlags, baseN);
+  buffers.nodeAuxFlags.set(oldB.nodeAuxFlags, 0);
+  buffers.nodeClusterIds.set(oldB.nodeClusterIds, 0);
+  buffers.nodeInfoDensity.set(oldB.nodeInfoDensity, 0);
+  buffers.nodeInfoDensity.set(tagInfo, baseN);
+  buffers.nodeRecency.set(oldB.nodeRecency, 0);
+  buffers.nodeRecency.set(tagRec, baseN);
+  buffers.clusterColorsRgb.set(
+    oldB.clusterColorsRgb.subarray(0, Math.min(oldB.clusterColorsRgb.length, buffers.clusterColorsRgb.length)),
+  );
+
+  for (let e = 0; e < totalE; e++) {
+    const edge = allEdges[e]!;
+    edge.index = e;
+    buffers.edgeSources[e] = edge.sourceIndex;
+    buffers.edgeTargets[e] = edge.targetIndex;
+    buffers.edgeWeights[e] = edge.weight;
+    buffers.edgeKindFlags[e] = edge.kindFlags;
+  }
+
+  const csrData = buildCsrAndMasses(
+    totalN,
+    buffers.edgeSources,
+    buffers.edgeTargets,
+    buffers.edgeWeights,
+    buffers.edgeKindFlags,
+    buffers.nodeFlags,
+    buffers.nodeInfoDensity,
+  );
+  buffers.nodeMasses.set(csrData.masses);
+  buffers.nodeRadii.set(csrData.radii);
+
+  let maxDeg = 1;
+  for (let i = 0; i < totalN; i++) {
+    const d = csrData.degrees[i]!;
+    newNodes[i]!.degree = d;
+    if (d > maxDeg) maxDeg = d;
+  }
+  for (let i = 0; i < totalN; i++) {
+    buffers.nodeWeights[i] = csrData.degrees[i]! / maxDeg;
+  }
+
+  return {
+    schemaVersion: base.schemaVersion,
+    datasetId: `${base.datasetId}:tags-classic`,
+    nodes: newNodes,
+    edges: allEdges,
+    clusters: base.clusters.map((c) => ({ ...c })),
     buffers,
     csr: csrData.full,
     generatedAt: Date.now(),

@@ -378,3 +378,242 @@ export function runHierarchicalLeiden(
     modularityQ: Q,
   };
 }
+
+export interface RecursiveLeidenSplitOptions {
+  seed?: number;
+  maxClusters?: number;
+  oversizedFraction?: number;
+  gamma?: number;
+  maxDepth?: number;
+}
+
+export interface RecursiveLeidenSplitResult {
+  clusterL1: Uint32Array;
+  countL1: number;
+  splitCount: number;
+}
+
+/**
+ * Parte comunidades L1 sobredimensionadas con Leiden intra-comunidad.
+ * Determinista, sin hemisferios artificiales: la variedad emerge del subgrafo real.
+ */
+export function runRecursiveLeidenSplit(
+  nodeCount: number,
+  adjOffsets: Uint32Array,
+  adjNeighbors: Uint32Array,
+  adjWeights: Float32Array,
+  clusterL1: Uint32Array,
+  countL1: number,
+  options: RecursiveLeidenSplitOptions = {},
+): RecursiveLeidenSplitResult {
+  const maxClusters = Math.max(1, Math.min(15, options.maxClusters ?? 14));
+  const oversizedFraction = options.oversizedFraction ?? 0.28;
+  const gamma = options.gamma ?? 1.35;
+  const maxDepth = options.maxDepth ?? 3;
+  const seed = options.seed ?? 1337;
+
+  const labels = new Uint32Array(nodeCount);
+  for (let i = 0; i < nodeCount; i++) labels[i] = clusterL1[i] ?? 0;
+
+  let currentCount = Math.max(1, countL1);
+  let splitCount = 0;
+
+  for (let depth = 0; depth < maxDepth; depth++) {
+    const sizes = new Uint32Array(Math.max(currentCount, maxClusters));
+    for (let i = 0; i < nodeCount; i++) {
+      const c = labels[i]!;
+      if (c < sizes.length) sizes[c] = sizes[c]! + 1;
+    }
+
+    let target = -1;
+    let targetSize = 0;
+    const minSize = Math.max(8, Math.ceil(nodeCount * oversizedFraction));
+    for (let c = 0; c < currentCount; c++) {
+      if (sizes[c]! >= minSize && sizes[c]! > targetSize) {
+        target = c;
+        targetSize = sizes[c]!;
+      }
+    }
+    if (target < 0) break;
+
+    if (currentCount >= maxClusters) {
+      let donor = -1;
+      let donorSize = nodeCount + 1;
+      for (let c = 0; c < currentCount; c++) {
+        if (c === target || sizes[c]! <= 0) continue;
+        if (sizes[c]! < donorSize) {
+          donor = c;
+          donorSize = sizes[c]!;
+        }
+      }
+      if (donor < 0) break;
+      let host = -1;
+      let hostSize = nodeCount + 1;
+      for (let c = 0; c < currentCount; c++) {
+        if (c === target || c === donor || sizes[c]! <= 0) continue;
+        if (sizes[c]! < hostSize) {
+          host = c;
+          hostSize = sizes[c]!;
+        }
+      }
+      if (host < 0) break;
+      for (let i = 0; i < nodeCount; i++) {
+        if (labels[i] === donor) labels[i] = host;
+      }
+      const compacted = compactClusterIds(labels, currentCount, maxClusters);
+      labels.set(compacted.ids);
+      currentCount = compacted.count;
+      sizes.fill(0);
+      target = -1;
+      targetSize = 0;
+      for (let i = 0; i < nodeCount; i++) {
+        const c = labels[i]!;
+        if (c < sizes.length) sizes[c] = sizes[c]! + 1;
+      }
+      for (let c = 0; c < currentCount; c++) {
+        if (sizes[c]! >= minSize && sizes[c]! > targetSize) {
+          target = c;
+          targetSize = sizes[c]!;
+        }
+      }
+      if (target < 0) break;
+    }
+
+    const members: number[] = [];
+    for (let i = 0; i < nodeCount; i++) {
+      if (labels[i] === target) members.push(i);
+    }
+    if (members.length < 8) break;
+
+    const sub = extractInducedCsr(members, adjOffsets, adjNeighbors, adjWeights);
+    const rng = createDeterministicRng(seed + 9176 + target * 31 + depth * 101);
+    const local = runLeidenSingleLevel(
+      members.length,
+      sub.offsets,
+      sub.neighbors,
+      sub.weights,
+      gamma + depth * 0.12,
+      rng,
+    );
+    if (local.count < 2) break;
+
+    const childSizes = new Uint32Array(local.count);
+    for (let i = 0; i < members.length; i++) {
+      childSizes[local.communities[i]!] = childSizes[local.communities[i]!]! + 1;
+    }
+    let largestChild = 0;
+    let viableChildren = 0;
+    for (let c = 0; c < local.count; c++) {
+      if (childSizes[c]! > largestChild) largestChild = childSizes[c]!;
+      if (childSizes[c]! >= 3) viableChildren++;
+    }
+    if (viableChildren < 2 || largestChild >= members.length) break;
+
+    const remapChild = new Int32Array(local.count);
+    remapChild.fill(-1);
+    remapChild[0] = target;
+    let nextId = currentCount;
+    const room = maxClusters - currentCount;
+    let assignedNew = 0;
+    const childOrder = Array.from({ length: local.count }, (_, i) => i).sort(
+      (a, b) => childSizes[b]! - childSizes[a]! || a - b,
+    );
+    remapChild[childOrder[0]!] = target;
+    for (let k = 1; k < childOrder.length; k++) {
+      const child = childOrder[k]!;
+      if (childSizes[child]! < 3) {
+        remapChild[child] = target;
+        continue;
+      }
+      if (assignedNew < room) {
+        remapChild[child] = nextId++;
+        assignedNew++;
+      } else {
+        remapChild[child] = target;
+      }
+    }
+    if (assignedNew === 0) break;
+
+    for (let i = 0; i < members.length; i++) {
+      labels[members[i]!] = remapChild[local.communities[i]!]!;
+    }
+    currentCount = nextId;
+    splitCount++;
+  }
+
+  const compacted = compactClusterIds(labels, currentCount, maxClusters);
+  return {
+    clusterL1: compacted.ids,
+    countL1: compacted.count,
+    splitCount,
+  };
+}
+
+function extractInducedCsr(
+  members: number[],
+  adjOffsets: Uint32Array,
+  adjNeighbors: Uint32Array,
+  adjWeights: Float32Array,
+): { offsets: Uint32Array; neighbors: Uint32Array; weights: Float32Array } {
+  const n = members.length;
+  const localOf = new Int32Array(Math.max(...members, 0) + 1);
+  localOf.fill(-1);
+  for (let i = 0; i < n; i++) localOf[members[i]!] = i;
+
+  const deg = new Uint32Array(n);
+  for (let i = 0; i < n; i++) {
+    const u = members[i]!;
+    const start = adjOffsets[u]!;
+    const end = adjOffsets[u + 1]!;
+    for (let k = start; k < end; k++) {
+      const v = adjNeighbors[k]!;
+      if (v < localOf.length && localOf[v]! >= 0) deg[i] = deg[i]! + 1;
+    }
+  }
+
+  const offsets = new Uint32Array(n + 1);
+  for (let i = 0; i < n; i++) offsets[i + 1] = offsets[i]! + deg[i]!;
+  const neighbors = new Uint32Array(offsets[n]!);
+  const weights = new Float32Array(offsets[n]!);
+  const cursor = new Uint32Array(offsets.subarray(0, n));
+  for (let i = 0; i < n; i++) {
+    const u = members[i]!;
+    const start = adjOffsets[u]!;
+    const end = adjOffsets[u + 1]!;
+    for (let k = start; k < end; k++) {
+      const v = adjNeighbors[k]!;
+      const lv = v < localOf.length ? localOf[v]! : -1;
+      if (lv < 0) continue;
+      const p = cursor[i]!;
+      cursor[i] = p + 1;
+      neighbors[p] = lv;
+      weights[p] = adjWeights[k]!;
+    }
+  }
+  return { offsets, neighbors, weights };
+}
+
+function compactClusterIds(
+  labels: Uint32Array,
+  count: number,
+  maxClusters: number,
+): { ids: Uint32Array; count: number } {
+  const sizes = new Uint32Array(count);
+  for (let i = 0; i < labels.length; i++) {
+    const c = labels[i]!;
+    if (c < count) sizes[c] = sizes[c]! + 1;
+  }
+  const order = Array.from({ length: count }, (_, i) => i)
+    .filter((c) => sizes[c]! > 0)
+    .sort((a, b) => sizes[b]! - sizes[a]! || a - b);
+  const keep = Math.max(1, Math.min(maxClusters, order.length));
+  const remap = new Int32Array(count);
+  remap.fill(-1);
+  for (let k = 0; k < keep; k++) remap[order[k]!] = k;
+  const ids = new Uint32Array(labels.length);
+  for (let i = 0; i < labels.length; i++) {
+    const mapped = remap[labels[i]!]!;
+    ids[i] = mapped >= 0 ? mapped : keep - 1;
+  }
+  return { ids, count: keep };
+}

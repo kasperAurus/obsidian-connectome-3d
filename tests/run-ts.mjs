@@ -5,21 +5,33 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const outfile = path.join(root, 'tests/.tmp/graph.test.mjs');
-fs.mkdirSync(path.dirname(outfile), { recursive: true });
+const outDir = path.join(root, 'tests/.tmp');
+fs.mkdirSync(outDir, { recursive: true });
 
-await esbuild.build({
-  entryPoints: [path.join(root, 'tests/ts/graph.test.ts')],
-  bundle: true,
-  platform: 'node',
-  format: 'esm',
-  outfile,
-  alias: {
-    '@core-graph': path.join(root, 'packages/core-graph/src/index.ts'),
-  },
-  external: ['obsidian'],
-  logLevel: 'error',
-});
+const entries = [
+  { src: 'tests/ts/graph.test.ts', out: 'graph.test.mjs' },
+  { src: 'tests/ts/phase2.test.ts', out: 'phase2.test.mjs' },
+  { src: 'tests/ts/labels-private-indice.test.ts', out: 'labels-private-indice.test.mjs' },
+];
 
-const result = spawnSync(process.execPath, ['--test', outfile], { stdio: 'inherit' });
+for (const entry of entries) {
+  await esbuild.build({
+    entryPoints: [path.join(root, entry.src)],
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    outfile: path.join(outDir, entry.out),
+    alias: {
+      '@core-graph': path.join(root, 'packages/core-graph/src/index.ts'),
+    },
+    external: ['obsidian'],
+    logLevel: 'error',
+  });
+}
+
+const result = spawnSync(
+  process.execPath,
+  ['--test', path.join(outDir, 'graph.test.mjs'), path.join(outDir, 'phase2.test.mjs'), path.join(outDir, 'labels-private-indice.test.mjs')],
+  { stdio: 'inherit' },
+);
 process.exit(result.status ?? 1);

@@ -18,6 +18,7 @@ import {
   type SimulationState,
   type SphereStyle,
   type TopologySimConfig,
+  type VisualThemeId,
 } from '@core-graph';
 import { ItemView, Menu, Platform, Scope, type TAbstractFile, type TFile, type WorkspaceLeaf } from 'obsidian';
 import { INLINE_WORKER_CODE } from 'virtual:connectome-worker';
@@ -45,6 +46,7 @@ const SPHERE_STYLES: ReadonlyArray<{
   { id: 2, short: 'Blanco', name: 'Punto blanco', iconBg: '#ffffff' },
   { id: 3, short: 'Anillo', name: 'Anillo de cristal', iconBg: 'transparent' },
   { id: 4, short: 'Mate', name: 'Esfera mate', iconBg: '#38bdf8' },
+  { id: 5, short: 'Agujero', name: 'Agujero Negro', iconBg: 'radial-gradient(circle, #000000 52%, #D91E36 78%, transparent 100%)' },
 ];
 
 const LENS_ORDER: readonly LensMode[] = ['topics', 'recency', 'bridges', 'density', 'classes'];
@@ -170,6 +172,15 @@ export class ConnectomeGraphView extends ItemView {
         edgeCurvature: settings.edgeCurvature,
         breathingAmplitude: settings.breathingEnabled ? 0.24 : 0,
         lodDebug: settings.lodDebug,
+        visualTheme: settings.visualTheme ?? 'cosmic',
+        galaxiaEstelar: settings.galaxiaEstelar ?? false,
+        colorPalette: settings.visualTheme === 'metallic' ? 'metallic' : 'cosmic',
+        edgeWidth: 0.72,
+        edgeHierarchy: 0.72,
+        edgeColorVar: 0.55,
+        hdrCoreSoften: 1.05,
+        coreGradient: 0.78,
+        baseDpr: 2.0,
       },
       filters: {
         lensMode: settings.lensMode,
@@ -324,7 +335,7 @@ export class ConnectomeGraphView extends ItemView {
           this.workerFallbackTimer = null;
         }
         this.dataset = updatedDs;
-        this.engine?.getRenderer()?.uploadDataset(updatedDs);
+        this.engine?.refreshRendererDataset(updatedDs);
         this.engine?.recomputeFocusMasks();
         this.renderClusterChips();
         this.updateLegendBar();
@@ -390,7 +401,7 @@ export class ConnectomeGraphView extends ItemView {
       callbacks: {
         onCommunitiesReady: (updatedDs, q) => {
           this.dataset = updatedDs;
-          this.engine?.getRenderer()?.uploadDataset(updatedDs);
+          this.engine?.refreshRendererDataset(updatedDs);
           this.engine?.recomputeFocusMasks();
           this.renderClusterChips();
           this.updateLegendBar();
@@ -487,7 +498,7 @@ export class ConnectomeGraphView extends ItemView {
     if (!diff.hasStructuralChanges) return;
 
     this.dataset = diff.dataset;
-    this.engine.getRenderer()?.uploadDataset(diff.dataset);
+    this.engine.refreshRendererDataset(diff.dataset);
     this.engine.updateTheme({ injectPulse: 1.0 });
 
     if (this.driver?.updateIncremental) {
@@ -625,8 +636,11 @@ export class ConnectomeGraphView extends ItemView {
   }
 
   private setSphereStyle(id: SphereStyle, announce = false): void {
-    this.engine?.updateTheme({ sphereStyle: id });
-    const info = SPHERE_STYLES[id] ?? SPHERE_STYLES[0]!;
+    this.engine?.updateTheme({
+      sphereStyle: id,
+      visualTheme: id === 5 ? 'blackhole' : (this.engine.getThemeConfig().visualTheme === 'blackhole' ? 'cosmic' : this.engine.getThemeConfig().visualTheme),
+    });
+    const info = SPHERE_STYLES.find((s) => s.id === id) ?? SPHERE_STYLES[1]!;
     if (this.sphereBtnEl) {
       const lbl = this.sphereBtnEl.querySelector('.c3d-sphere-label');
       if (lbl) lbl.textContent = info.short;
@@ -824,7 +838,8 @@ export class ConnectomeGraphView extends ItemView {
     const classLabel = node.ontologyClass ? `clase:${node.ontologyClass}` : typeLabel;
     const registroLabel = node.registro ? ` · reg:${node.registro}` : '';
     const subtipoLabel = node.subtipo ? ` · ${node.subtipo}` : '';
-    sub.textContent = `${cid === 15 ? 'Enjambre [[?]]' : (cl?.label ?? `Campo L${cid + 1}`)} · ${classLabel}${registroLabel}${subtipoLabel}`;
+    const registryLabel = node.registryId ? ` · id:${node.registryId}` : '';
+    sub.textContent = `${cid === 15 ? 'Enjambre [[?]]' : (cl?.label ?? `Campo L${cid + 1}`)} · ${classLabel}${registroLabel}${subtipoLabel}${registryLabel}`;
 
     if (node.sourceId || node.sourceSha256 || this.dataset.indiceMeta) {
       const prov = card.createDiv({ cls: 'c3d-card-sub' });
@@ -1556,6 +1571,39 @@ export class ConnectomeGraphView extends ItemView {
     this.blendSegButtons.set('additive', btnAdd);
     this.registerDomEvent(btnChrom, 'click', () => this.setBlendMode(false));
     this.registerDomEvent(btnAdd, 'click', () => this.setBlendMode(true));
+
+    const blkTheme = paneRed.createDiv({ cls: 'c3d-section' });
+    blkTheme.createDiv({ cls: 'c3d-sec-title', text: 'Tema visual y Galaxia Estelar' });
+    const themeGrid = blkTheme.createDiv({ cls: 'c3d-seg-2 c3d-mt-sm' });
+    const themeButtons = new Map<VisualThemeId, HTMLButtonElement>();
+    const themeDefs: Array<{ id: VisualThemeId; label: string }> = [
+      { id: 'obsidian', label: 'Obsidiana' },
+      { id: 'cosmic', label: 'Cósmica' },
+      { id: 'metallic', label: 'Metálica' },
+      { id: 'blackhole', label: 'Agujeros' },
+    ];
+    for (const def of themeDefs) {
+      const btn = themeGrid.createEl('button', {
+        cls: 'c3d-seg-btn' + ((settings.visualTheme ?? 'obsidian') === def.id ? ' is-active' : ''),
+        text: def.label,
+      });
+      themeButtons.set(def.id, btn);
+      this.registerDomEvent(btn, 'click', () => {
+        themeButtons.forEach((b, id) => b.toggleClass('is-active', id === def.id));
+        this.engine?.updateTheme({ visualTheme: def.id });
+        this.queueSaveSettings({ visualTheme: def.id });
+      });
+    }
+    const galaxyBtn = blkTheme.createEl('button', {
+      cls: 'c3d-seg-btn c3d-mt-sm' + (settings.galaxiaEstelar ? ' is-active' : ''),
+      text: 'Galaxia Estelar',
+    });
+    this.registerDomEvent(galaxyBtn, 'click', () => {
+      const next = !(this.engine?.getThemeConfig().galaxiaEstelar ?? false);
+      galaxyBtn.toggleClass('is-active', next);
+      this.engine?.updateTheme({ galaxiaEstelar: next });
+      this.queueSaveSettings({ galaxiaEstelar: next });
+    });
 
     const blkFibers = paneRed.createDiv({ cls: 'c3d-section' });
     blkFibers.createDiv({ cls: 'c3d-sec-title', text: 'Fibras HEB, Niebla y Presupuesto' });

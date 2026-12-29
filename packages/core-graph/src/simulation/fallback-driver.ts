@@ -13,7 +13,7 @@ import {
 import { runTopologicalAudit } from './audit';
 import type { BarnesHutDriverCallbacks } from './driver';
 import { computeHierarchicalEdgeBundling, updateClusterCentroids } from './heb';
-import { createDeterministicRng, runHierarchicalLeiden } from './leiden';
+import { createDeterministicRng, runHierarchicalLeiden, runRecursiveLeidenSplit } from './leiden';
 import { stepLinLogPhysics, type LinLogSimulationState } from './linlog';
 import { FlatOctreePool } from './octree';
 import { computeOklchPalette } from './oklch';
@@ -105,20 +105,34 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
       this.seed + 1337,
       14,
     );
+    const split = runRecursiveLeidenSplit(
+      csrData.realCount,
+      csrData.realOffsets,
+      csrData.realNeighbors,
+      csrData.realWeights,
+      leiden.clusterL1,
+      leiden.countL1,
+      {
+        seed: this.seed + 1337,
+        maxClusters: 14,
+        oversizedFraction: 0.28,
+        gamma: Math.max(1.25, this.config.gamma0),
+      },
+    );
     this.modularityQ = leiden.modularityQ;
 
     b.nodeClusterIds.fill(15);
     b.nodeClusterL0.fill(0);
     for (let r = 0; r < csrData.realCount; r++) {
       const gi = csrData.realNodeIndices[r]!;
-      b.nodeClusterIds[gi] = leiden.clusterL1[r]!;
+      b.nodeClusterIds[gi] = split.clusterL1[r]!;
       b.nodeClusterL0[gi] = leiden.clusterL0[r]!;
     }
 
     const palette = computeOklchPalette(
-      leiden.countL1,
+      split.countL1,
       csrData.realCount,
-      leiden.clusterL1,
+      split.clusterL1,
       csrData.realOffsets,
       csrData.realNeighbors,
       csrData.realWeights,
@@ -126,7 +140,7 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
     if (b.clusterCentroids.length < 16 * 3) b.clusterCentroids = new Float32Array(16 * 3);
     if (b.clusterColorsRgb.length < 16 * 3) b.clusterColorsRgb = new Float32Array(16 * 3);
     b.clusterColorsRgb.set(palette.subarray(0, b.clusterColorsRgb.length));
-    b.clusterCount = leiden.countL1;
+    b.clusterCount = split.countL1;
 
     const centroidsL0 = new Float32Array(Math.max(1, leiden.countL0) * 3);
     const { vaultCenter } = updateClusterCentroids(
@@ -135,7 +149,7 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
       b.nodeFlags,
       b.nodeClusterIds,
       b.nodeClusterL0,
-      leiden.countL1,
+      split.countL1,
       leiden.countL0,
       b.clusterCentroids,
       centroidsL0,
@@ -171,7 +185,7 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
     }
 
     const clusters: FieldCluster[] = [];
-    for (let k = 0; k < leiden.countL1; k++) {
+    for (let k = 0; k < split.countL1; k++) {
       const r = palette[k * 3] ?? 0.22;
       const g = palette[k * 3 + 1] ?? 0.74;
       const bl = palette[k * 3 + 2] ?? 0.97;
@@ -200,7 +214,7 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
       nodeCount: b.nodeCount,
       realCount: csrData.realCount,
       edgeCount: b.edgeCount,
-      countL1: leiden.countL1,
+      countL1: split.countL1,
       countL0: leiden.countL0,
       positions: b.nodePositions,
       anchorPositions: new Float32Array(b.nodePositions),
@@ -332,26 +346,40 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
       this.seed + 1337,
       14,
     );
+    const split = runRecursiveLeidenSplit(
+      csrData.realCount,
+      csrData.realOffsets,
+      csrData.realNeighbors,
+      csrData.realWeights,
+      leiden.clusterL1,
+      leiden.countL1,
+      {
+        seed: this.seed + 1337,
+        maxClusters: 14,
+        oversizedFraction: 0.28,
+        gamma: Math.max(1.25, this.config.gamma0),
+      },
+    );
     this.modularityQ = leiden.modularityQ;
 
     b.nodeClusterIds.fill(15);
     b.nodeClusterL0.fill(0);
     for (let r = 0; r < csrData.realCount; r++) {
       const gi = csrData.realNodeIndices[r]!;
-      b.nodeClusterIds[gi] = leiden.clusterL1[r]!;
+      b.nodeClusterIds[gi] = split.clusterL1[r]!;
       b.nodeClusterL0[gi] = leiden.clusterL0[r]!;
     }
 
     const palette = computeOklchPalette(
-      leiden.countL1,
+      split.countL1,
       csrData.realCount,
-      leiden.clusterL1,
+      split.clusterL1,
       csrData.realOffsets,
       csrData.realNeighbors,
       csrData.realWeights,
     );
     b.clusterColorsRgb.set(palette.subarray(0, b.clusterColorsRgb.length));
-    b.clusterCount = leiden.countL1;
+    b.clusterCount = split.countL1;
 
     const centroidsL0 = new Float32Array(Math.max(1, leiden.countL0) * 3);
     const { vaultCenter } = updateClusterCentroids(
@@ -360,7 +388,7 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
       b.nodeFlags,
       b.nodeClusterIds,
       b.nodeClusterL0,
-      leiden.countL1,
+      split.countL1,
       leiden.countL0,
       b.clusterCentroids,
       centroidsL0,
@@ -398,7 +426,7 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
     }
 
     const clusters: FieldCluster[] = [];
-    for (let k = 0; k < leiden.countL1; k++) {
+    for (let k = 0; k < split.countL1; k++) {
       const r = palette[k * 3] ?? 0.22;
       const g = palette[k * 3 + 1] ?? 0.74;
       const bl = palette[k * 3 + 2] ?? 0.97;
@@ -424,7 +452,7 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
     }
     ds.clusters = clusters;
 
-    this.simState.countL1 = leiden.countL1;
+    this.simState.countL1 = split.countL1;
     this.simState.countL0 = leiden.countL0;
     this.simState.centroidsL0 = centroidsL0;
     this.simState.vaultCenter = vaultCenter;

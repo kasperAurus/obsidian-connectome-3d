@@ -22,7 +22,7 @@ export const DEFAULT_WEIGHT_PARAMS: CompositeWeightParams = {
   alphaLink: 0.45,
   betaRecip: 0.20,
   gammaCocit: 0.15,
-  deltaTag: 0.90,
+  deltaTag: 0.65,
   epsilonSem: 0.05,
   kappaCompress: 0.35,
   implicitMinWeight: 0.12,

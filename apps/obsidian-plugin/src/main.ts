@@ -1,4 +1,4 @@
-import type { FocusMode, LensMode, SphereStyle } from '@core-graph';
+import type { FocusMode, LensMode, SphereStyle, VisualThemeId } from '@core-graph';
 import { Plugin, type WorkspaceLeaf } from 'obsidian';
 import { ConnectomeGraphView, VIEW_TYPE_CONNECTOME } from './view';
 
@@ -20,6 +20,8 @@ export interface ConnectomePluginSettings {
   minEdgeWeight: number;
   breathingEnabled: boolean;
   showSynapticPulses: boolean;
+  visualTheme: VisualThemeId;
+  galaxiaEstelar: boolean;
   // Lentes y foco
   lensMode: LensMode;
   focusMode: FocusMode;
@@ -36,31 +38,33 @@ export interface ConnectomePluginSettings {
 }
 
 export const DEFAULT_CONNECTOME_SETTINGS: ConnectomePluginSettings = {
-  sphereStyle: 0,
+  sphereStyle: 1,
   nodeSizeScale: 1.0,
   hubScale: 1.0,
   showLabels: true,
   lodDebug: false,
-  restBrightness: 0.33,
-  colorSaturation: 1.35,
-  opacity: 0.86,
-  useAdditiveBlending: false,
-  edgeCurvature: 0.68,
-  fogDensity: 0.32,
-  edgeBudget: 0.72,
-  minEdgeWeight: 0.12,
+  restBrightness: 0.38,
+  colorSaturation: 1.18,
+  opacity: 0.88,
+  useAdditiveBlending: true,
+  edgeCurvature: 1.05,
+  fogDensity: 0.42,
+  edgeBudget: 0.90,
+  minEdgeWeight: 0.28,
   breathingEnabled: true,
   showSynapticPulses: true,
+  visualTheme: 'cosmic',
+  galaxiaEstelar: false,
   lensMode: 'topics',
   focusMode: 'global',
   focusHops: 1,
   syncActiveNote: true,
   hideSources: false,
-  ka: 0.20,
-  kr: 43.0,
-  gamma1: 1.60,
-  thetaCold: 0.75,
-  ktax: 0.0,
+  ka: 0.60,
+  kr: 30.0,
+  gamma1: 1.25,
+  thetaCold: 0.80,
+  ktax: 0.014,
   workerTimeoutMs: 0,
 };
 

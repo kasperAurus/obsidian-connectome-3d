@@ -46,8 +46,11 @@ export {
   createDeterministicRng,
   runLeidenSingleLevel,
   runHierarchicalLeiden,
+  runRecursiveLeidenSplit,
   type LeidenLevelResult,
   type HierarchicalLeidenResult,
+  type RecursiveLeidenSplitOptions,
+  type RecursiveLeidenSplitResult,
 } from './simulation/leiden';
 export { oklchToSrgb, computeOklchPalette } from './simulation/oklch';
 export { FlatOctreePool } from './simulation/octree';
@@ -62,6 +65,7 @@ export {
   type StepPhysicsResult,
 } from './simulation/linlog';
 export { runTopologicalAudit, type AuditInput } from './simulation/audit';
+export { applyPeripheralComponentPull } from './simulation/islands';
 export {
   BarnesHutWorkerDriver,
   type BarnesHutDriverCallbacks,
@@ -75,6 +79,7 @@ export {
 // Renderer WebGL2 + MatCap + Shaders + Etiquetas 2D
 export { buildMatCapAtlasCanvas, renderMatCapPreview } from './renderer/matcap';
 export {
+  EDGE_BEZIER_SEGMENTS,
   EDGE_BEZIER_VERTS,
   EDGE_VERTEX_SHADER,
   EDGE_FRAGMENT_SHADER,
@@ -84,12 +89,38 @@ export {
   HUB_FRAGMENT_SHADER,
   WIRE_VERTEX_SHADER,
   WIRE_FRAGMENT_SHADER,
+  TONEMAP_VERTEX_SHADER,
+  TONEMAP_FRAGMENT_SHADER,
 } from './renderer/shaders';
 export { WebGL2RendererBackend } from './renderer/webgl2-backend';
 export {
   SemanticLabelOverlay,
   type SemanticZoomTier,
 } from './renderer/labels2d';
+
+export {
+  reinhardToneMap,
+  acesToneMap,
+  clampAdditiveEnergy,
+  lerpRgb,
+  sampleCoreToThreadGradient,
+  isNonPastelRgb,
+} from './visual/hdr';
+export {
+  getVisualPalette,
+  applyVisualPalette,
+  getBlackHoleThemeConfig,
+  visualThemeIndex,
+  type BlackHoleThemeConfig,
+} from './visual/palettes';
+export {
+  applyGalaxiaEstelarLayout,
+  computeGalaxySemanticFidelity,
+  getDisplayPositions,
+  getDisplayControlPoints,
+  type GalaxyLayoutInput,
+  type GalaxyFidelityInput,
+} from './visual/galaxy';
 
 // Interacción: cámara interna, picking, pathfinder CSR, lentes, ROI, búsqueda y migas de pan
 export {

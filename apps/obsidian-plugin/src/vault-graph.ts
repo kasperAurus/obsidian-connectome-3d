@@ -26,6 +26,37 @@ import type { App, CachedMetadata } from 'obsidian';
 
 const SCHEMA_VERSION = 2;
 
+function cleanYamlString(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Etiqueta legible de una esfera: `frontmatter.titulo`, luego `frontmatter.title`
+ * (cadenas no vacías tras recortar), y si no hay ninguna, `file.basename`.
+ */
+export function resolveSphereLabel(
+  frontmatter: Record<string, unknown> | null | undefined,
+  basename: string,
+): string {
+  return cleanYamlString(frontmatter?.titulo) ?? cleanYamlString(frontmatter?.title) ?? basename;
+}
+
+/**
+ * ID de registro (`ESC-0001`, `CHAT-0001`, …) desde `frontmatter.id`; si falta,
+ * el prefijo de registro del nombre de archivo, o el propio `basename`.
+ */
+export function resolveRegistryId(
+  frontmatter: Record<string, unknown> | null | undefined,
+  basename: string,
+): string {
+  const explicit = cleanYamlString(frontmatter?.id);
+  if (explicit) return explicit;
+  const m = /^([A-Za-z]{2,8}-\d{2,})/.exec(basename);
+  return m?.[1] ?? basename;
+}
+
 export interface VaultGraphBuildOptions {
   hideSources?: boolean;
   embeddings?: Map<string, ArrayLike<number>>;
@@ -99,10 +130,14 @@ export function buildVaultGraphDataset(
     const classIndex = classIndexOf(ontologyClass);
     const typed = parseTypedPredicates(fm as Record<string, unknown> | null);
 
+    const registryId = resolveRegistryId(fm as Record<string, unknown> | null, file.basename);
+
     nodes.push({
       index: idx,
       id: file.path,
-      label: file.basename,
+      // Etiqueta visible: título YAML limpio (`titulo` / `title`) antes del nombre de archivo.
+      label: resolveSphereLabel(fm as Record<string, unknown> | null, file.basename),
+      registryId,
       clusterId: 0,
       hostRef: file.path,
       domain: fmDomain,
@@ -247,6 +282,9 @@ export function buildVaultGraphDataset(
       const dstIdx = pathToIndex.get(dstFile.path);
       if (dstIdx === undefined || dstIdx === i) continue;
       link.targetId = dstFile.path;
+      // La resolución ya ocurrió con el destino del wikilink; para mostrar usamos la etiqueta legible del destino.
+      const dstNode = nodes[dstIdx];
+      if (dstNode) link.targetLabel = dstNode.label;
       const u = i < dstIdx ? i : dstIdx;
       const v = i < dstIdx ? dstIdx : i;
       const key = u * totalNodes + v;

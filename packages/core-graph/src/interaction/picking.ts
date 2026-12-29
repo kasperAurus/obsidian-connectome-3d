@@ -5,6 +5,7 @@ import {
   type GraphFilterState,
   type GraphThemeConfig,
 } from '../types';
+import { getDisplayPositions } from '../visual/galaxy';
 
 const PROJ_SCRATCH = new Float32Array(4);
 
@@ -24,7 +25,7 @@ export function pickNodeAtScreen(
   baseTolerancePx = 11,
 ): number {
   const { buffers, clusters } = dataset;
-  const pos = buffers.nodePositions;
+  const pos = getDisplayPositions(dataset);
   const rads = buffers.nodeRadii;
   const cIds = buffers.nodeClusterIds;
   const flags = buffers.nodeFlags;

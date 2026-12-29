@@ -6,7 +6,7 @@ import {
 } from '../types';
 import { runTopologicalAudit } from './audit';
 import { computeHierarchicalEdgeBundling, updateClusterCentroids } from './heb';
-import { createDeterministicRng, runHierarchicalLeiden } from './leiden';
+import { createDeterministicRng, runHierarchicalLeiden, runRecursiveLeidenSplit } from './leiden';
 import { stepLinLogPhysics, type LinLogSimulationState } from './linlog';
 import { FlatOctreePool } from './octree';
 import { computeOklchPalette } from './oklch';
@@ -180,6 +180,20 @@ function runCommunitiesForActive(active: ActiveWorkerSim): void {
     seed + 1337,
     14,
   );
+  const split = runRecursiveLeidenSplit(
+    csrData.realCount,
+    csrData.realOffsets,
+    csrData.realNeighbors,
+    csrData.realWeights,
+    leiden.clusterL1,
+    leiden.countL1,
+    {
+      seed: seed + 1337,
+      maxClusters: 14,
+      oversizedFraction: 0.28,
+      gamma: Math.max(1.25, config.gamma0),
+    },
+  );
 
   const clusterL1 = new Uint32Array(nodeCount);
   const clusterL0 = new Uint32Array(nodeCount);
@@ -187,20 +201,20 @@ function runCommunitiesForActive(active: ActiveWorkerSim): void {
 
   for (let rIdx = 0; rIdx < csrData.realCount; rIdx++) {
     const globalIdx = csrData.realNodeIndices[rIdx]!;
-    clusterL1[globalIdx] = leiden.clusterL1[rIdx]!;
+    clusterL1[globalIdx] = split.clusterL1[rIdx]!;
     clusterL0[globalIdx] = leiden.clusterL0[rIdx]!;
   }
 
   active.clusterL1 = clusterL1;
   active.clusterL0 = clusterL0;
-  active.countL1 = leiden.countL1;
+  active.countL1 = split.countL1;
   active.countL0 = leiden.countL0;
   active.modularityQ = leiden.modularityQ;
 
   active.clusterColorsRgb = computeOklchPalette(
-    leiden.countL1,
+    split.countL1,
     csrData.realCount,
-    leiden.clusterL1,
+    split.clusterL1,
     csrData.realOffsets,
     csrData.realNeighbors,
     csrData.realWeights,
@@ -214,7 +228,7 @@ function runCommunitiesForActive(active: ActiveWorkerSim): void {
     nodeFlags,
     clusterL1,
     clusterL0,
-    leiden.countL1,
+    split.countL1,
     leiden.countL0,
     active.centroidsL1,
     active.centroidsL0,

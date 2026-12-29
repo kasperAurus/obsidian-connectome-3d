@@ -6,6 +6,7 @@ import {
   type Vec3Tuple,
 } from '../types';
 import { updateClusterCentroids } from './heb';
+import { applyPeripheralComponentPull } from './islands';
 import type { FlatOctreePool } from './octree';
 
 export interface LinLogSimulationState {
@@ -147,6 +148,19 @@ export function stepLinLogPhysics(st: LinLogSimulationState): StepPhysicsResult 
   const kAnchor = st.isIncremental ? config.kAnchor : 0.0;
   const migrationThreshold = 42.0;
 
+  applyPeripheralComponentPull(
+    nodeCount,
+    positions,
+    masses,
+    nodeFlags,
+    clusterL1,
+    edgeSources,
+    edgeTargets,
+    edgeWeights,
+    forces,
+    st.vaultCenter,
+  );
+
   let totalSwing = 0;
   let totalTraction = 0;
 
@@ -278,10 +292,11 @@ export function stepLinLogPhysics(st: LinLogSimulationState): StepPhysicsResult 
       const i3 = i * 3;
       rSum += Math.hypot(positions[i3]! - vcX, positions[i3 + 1]! - vcY, positions[i3 + 2]! - vcZ);
     }
-    const rExt = Math.max(120, (rSum / Math.max(1, realCount)) * 1.95);
+    const meanR = rSum / Math.max(1, realCount);
+    const rExt = meanR + 26;
     const swarmCx = vcX + rExt;
-    const swarmCy = vcY + rExt * 0.25;
-    const swarmCz = vcZ - rExt * 0.15;
+    const swarmCy = vcY + rExt * 0.18;
+    const swarmCz = vcZ - rExt * 0.10;
 
     const { offsets, neighbors } = st.fullCsr;
     for (let f = 0; f < nodeCount; f++) {
@@ -302,9 +317,9 @@ export function stepLinLogPhysics(st: LinLogSimulationState): StepPhysicsResult 
       }
 
       const uLen = Math.hypot(ux, uy, uz) + 1e-4;
-      const tx = swarmCx + (ux / uLen) * 28.0;
-      const ty = swarmCy + (uy / uLen) * 22.0;
-      const tz = swarmCz + (uz / uLen) * 24.0;
+      const tx = swarmCx + (ux / uLen) * 16.0;
+      const ty = swarmCy + (uy / uLen) * 14.0;
+      const tz = swarmCz + (uz / uLen) * 14.0;
       const f3 = f * 3;
       positions[f3] = positions[f3]! + (tx - positions[f3]!) * 0.12;
       positions[f3 + 1] = positions[f3 + 1]! + (ty - positions[f3 + 1]!) * 0.12;
