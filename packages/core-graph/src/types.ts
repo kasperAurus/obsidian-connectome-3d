@@ -385,6 +385,7 @@ export interface IRendererBackend {
   initialize(canvas: HTMLCanvasElement, theme: GraphThemeConfig): Promise<void>;
   uploadDataset(dataset: GraphDataset): void;
   syncDynamicBuffers(buffers: GraphSimulationBuffers): void;
+  syncControlPoints?(buffers: GraphSimulationBuffers): void;
   syncFocusAndFlags?(buffers: GraphSimulationBuffers): void;
   renderFrame(camera: CameraState, filters: GraphFilterState, theme: GraphThemeConfig, timeSec: number): void;
   resize(widthCss: number, heightCss: number, dpr: number): void;

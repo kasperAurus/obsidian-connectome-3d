@@ -3,6 +3,7 @@ import {
   BarnesHutWorkerDriver,
   ConnectomeEngine,
   NodeFlag,
+  createValueCoalescer,
   getNodeConnections,
   renderMatCapPreview,
   searchNodes,
@@ -14,6 +15,7 @@ import {
   type RoiBridgeDiagnostic,
   type SimulationState,
   type SphereStyle,
+  type ValueCoalescerOptions,
   type VisualThemeId,
 } from '@core-graph';
 import {
@@ -105,11 +107,11 @@ class SandboxApp {
           this.driver.start();
         },
         onPositionsUpdated: (_ds, state) => {
-          this.engine.syncPositionsToRenderer();
+          this.engine.syncPositionsToRenderer(state);
           this.setPhysStatus(state);
         },
         onHebUpdated: () => {
-          this.engine.syncPositionsToRenderer();
+          this.engine.syncControlPointsToRenderer();
         },
         onAuditReport: (report) => this.renderAudit(report),
         onError: (err) => this.showToast(`Worker: ${err.message}`),
@@ -707,21 +709,29 @@ class SandboxApp {
       valId: string,
       apply: (v: number) => void,
       fmt: (v: number) => string,
+      coalesceOpts?: ValueCoalescerOptions,
     ): void => {
       const el = byId<HTMLInputElement>(id);
       const out = byId<HTMLElement>(valId);
+      const coalescer = createValueCoalescer<number>(apply, coalesceOpts);
       el.addEventListener('input', () => {
         const v = parseFloat(el.value);
         out.textContent = fmt(v);
-        apply(v);
+        coalescer.schedule(v);
+      });
+      el.addEventListener('change', () => {
+        const v = parseFloat(el.value);
+        out.textContent = fmt(v);
+        coalescer.schedule(v);
+        coalescer.flush();
       });
     };
 
-    bindSimSlider('ctrl-ka', 'val-ka', (ka) => this.driver.updateConfig({ ka }), (v) => v.toFixed(2));
-    bindSimSlider('ctrl-kr', 'val-kr', (kr) => this.driver.updateConfig({ kr }), (v) => v.toFixed(1));
-    bindSimSlider('ctrl-gamma1', 'val-gamma1', (gamma1) => this.driver.updateConfig({ gamma1 }), (v) => v.toFixed(2));
-    bindSimSlider('ctrl-theta', 'val-theta', (thetaCold) => this.driver.updateConfig({ thetaCold }), (v) => v.toFixed(2));
-    bindSimSlider('ctrl-ktax', 'val-ktax', (ktax) => this.driver.updateConfig({ ktax }), (v) => v.toFixed(3));
+    bindSimSlider('ctrl-ka', 'val-ka', (ka) => this.driver.updateConfig({ ka }), (v) => v.toFixed(2), { minIntervalMs: 32 });
+    bindSimSlider('ctrl-kr', 'val-kr', (kr) => this.driver.updateConfig({ kr }), (v) => v.toFixed(1), { minIntervalMs: 32 });
+    bindSimSlider('ctrl-gamma1', 'val-gamma1', (gamma1) => this.driver.updateConfig({ gamma1 }), (v) => v.toFixed(2), { debounceMs: 180 });
+    bindSimSlider('ctrl-theta', 'val-theta', (thetaCold) => this.driver.updateConfig({ thetaCold }), (v) => v.toFixed(2), { minIntervalMs: 32 });
+    bindSimSlider('ctrl-ktax', 'val-ktax', (ktax) => this.driver.updateConfig({ ktax }), (v) => v.toFixed(3), { minIntervalMs: 32 });
 
     // Esferas & Red
     document.querySelectorAll<HTMLButtonElement>('[data-sphere]').forEach((b) => {

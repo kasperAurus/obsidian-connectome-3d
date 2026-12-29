@@ -144,7 +144,18 @@ function applySettledLeafOrbits(active: ActiveWorkerSim, capturePre: boolean): v
 }
 
 function postSettledFrame(active: ActiveWorkerSim): void {
-  const posOut = new Float32Array(active.positions);
+  const expectedLen = active.positions.length;
+  let posOut: Float32Array;
+  if (
+    active.sparePositionBuffer &&
+    active.sparePositionBuffer.byteLength === expectedLen * 4
+  ) {
+    posOut = active.sparePositionBuffer;
+    active.sparePositionBuffer = null;
+    posOut.set(active.positions);
+  } else {
+    posOut = new Float32Array(active.positions);
+  }
   const centOut = new Float32Array(active.centroidsL1);
   const tempOut = new Float32Array(active.temperatures);
   workerScope.postMessage(
@@ -650,13 +661,25 @@ workerScope.onmessage = (event: MessageEvent<WorkerInboundMsg>): void => {
 
     case 'SET_LAYOUT_VISUALS': {
       if (!sim) return;
+      const prevLeafOrbit = sim.leafOrbit;
+      const prevEdgeBundling = sim.edgeBundling;
       if (msg.leafOrbit !== undefined) sim.leafOrbit = msg.leafOrbit;
       if (msg.edgeBundling !== undefined) sim.edgeBundling = msg.edgeBundling;
       if (sim.state === 'settled') {
-        applySettledLeafOrbits(sim, false);
-        runHeb(sim);
-        postSettledFrame(sim);
-        postHeb(sim);
+        const leafChanged = Math.abs(sim.leafOrbit - prevLeafOrbit) > 1e-6;
+        const bundlingChanged = Math.abs(sim.edgeBundling - prevEdgeBundling) > 1e-6;
+        if (leafChanged) {
+          applySettledLeafOrbits(sim, false);
+          runHeb(sim);
+          postSettledFrame(sim);
+          postHeb(sim);
+        } else if (bundlingChanged) {
+          runHeb(sim);
+          postHeb(sim);
+        } else {
+          // Confirmación ligera para liberar la compuerta in-flight en el driver.
+          postHeb(sim);
+        }
       }
       break;
     }

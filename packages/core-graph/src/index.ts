@@ -14,7 +14,7 @@ export {
   hexToRgbNormalized,
   rgbNormalizedToHex,
 } from './buffers';
-export { ConnectomeEngine } from './engine';
+export { ConnectomeEngine, filterPatchNeedsFocusRecompute } from './engine';
 
 // Álgebra matricial 4x4 (Zero-GC)
 export {
@@ -143,6 +143,11 @@ export {
   visualThemeIndex,
   type BlackHoleThemeConfig,
 } from './visual/palettes';
+export {
+  createValueCoalescer,
+  type ValueCoalescer,
+  type ValueCoalescerOptions,
+} from './interaction/slider-coalescer';
 export {
   applyGalaxiaEstelarLayout,
   computeGalaxySemanticFidelity,

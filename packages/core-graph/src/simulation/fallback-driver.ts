@@ -56,6 +56,9 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
   private leafOrbit = 0.80;
   private edgeBundling = 0.68;
   private preOrbitPositions: Float32Array | null = null;
+  private layoutVisualsTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingLeafOrbitDirty = false;
+  private pendingBundlingDirty = false;
 
   constructor(options: FallbackDriverOptions = {}) {
     this.config = { ...DEFAULT_TOPOLOGY_CONFIG, ...options.config };
@@ -611,20 +614,49 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
   }
 
   public setLayoutVisuals(patch: { leafOrbit?: number; edgeBundling?: number }): void {
-    if (this.disposed || !this.simState || !this.dataset || !this.csrData) return;
-    if (patch.leafOrbit !== undefined) this.leafOrbit = patch.leafOrbit;
-    if (patch.edgeBundling !== undefined) this.edgeBundling = patch.edgeBundling;
-    if (this.simState.state !== 'settled') return;
-    this.applySettledOrbits(false);
-    const b = this.dataset.buffers;
-    this.runHeb(b, this.simState.centroidsL0, this.simState.vaultCenter);
-    this.callbacks.onPositionsUpdated?.(this.dataset, 'settled', 0, this.simState.tick);
-    this.callbacks.onHebUpdated?.(this.dataset);
+    if (this.disposed) return;
+    if (patch.leafOrbit !== undefined && Math.abs(patch.leafOrbit - this.leafOrbit) > 1e-6) {
+      this.leafOrbit = patch.leafOrbit;
+      this.pendingLeafOrbitDirty = true;
+    }
+    if (
+      patch.edgeBundling !== undefined &&
+      Math.abs(patch.edgeBundling - this.edgeBundling) > 1e-6
+    ) {
+      this.edgeBundling = patch.edgeBundling;
+      this.pendingBundlingDirty = true;
+    }
+    if (!this.simState || !this.dataset || !this.csrData || this.simState.state !== 'settled') return;
+    if (!this.pendingLeafOrbitDirty && !this.pendingBundlingDirty) return;
+    if (this.layoutVisualsTimer !== null) return;
+    this.layoutVisualsTimer = setTimeout(() => {
+      this.layoutVisualsTimer = null;
+      if (this.disposed || !this.simState || !this.dataset || !this.csrData) return;
+      if (this.simState.state !== 'settled') return;
+      const leafDirty = this.pendingLeafOrbitDirty;
+      const bundlingDirty = this.pendingBundlingDirty;
+      this.pendingLeafOrbitDirty = false;
+      this.pendingBundlingDirty = false;
+      const b = this.dataset.buffers;
+      if (leafDirty) {
+        this.applySettledOrbits(false);
+        this.runHeb(b, this.simState.centroidsL0, this.simState.vaultCenter);
+        this.callbacks.onPositionsUpdated?.(this.dataset, 'settled', 0, this.simState.tick);
+        this.callbacks.onHebUpdated?.(this.dataset);
+      } else if (bundlingDirty) {
+        this.runHeb(b, this.simState.centroidsL0, this.simState.vaultCenter);
+        this.callbacks.onHebUpdated?.(this.dataset);
+      }
+    }, 16);
   }
 
   public dispose(): void {
     this.disposed = true;
     this.stopTimer();
+    if (this.layoutVisualsTimer !== null) {
+      clearTimeout(this.layoutVisualsTimer);
+      this.layoutVisualsTimer = null;
+    }
     this.dataset = null;
     this.simState = null;
     this.csrData = null;

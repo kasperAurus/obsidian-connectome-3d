@@ -398,6 +398,16 @@ export class WebGL2RendererBackend implements IRendererBackend {
     }
   }
 
+  public syncControlPoints(buffers: GraphSimulationBuffers): void {
+    const gl = this.gl;
+    if (!gl || this.contextLost) return;
+    const E = buffers.edgeCount;
+    if (this.edgePcArr.length !== E * 3) return;
+    if (buffers.edgeControlPoints.length === E * 3) {
+      this.uploadPermutedControlPoints();
+    }
+  }
+
   public syncFocusAndFlags(buffers: GraphSimulationBuffers): void {
     const gl = this.gl;
     if (!gl || this.contextLost) return;
