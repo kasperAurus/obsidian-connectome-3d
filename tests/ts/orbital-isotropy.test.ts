@@ -1,0 +1,281 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  DEFAULT_SIM_SEED,
+  DEFAULT_TOPOLOGY_CONFIG,
+  EdgeKindFlag,
+  FlatOctreePool,
+  NodeFlag,
+  buildCsrAndMasses,
+  fillDeterministicSpherePositions,
+  stepLinLogPhysics,
+  updateClusterCentroids,
+  type LinLogSimulationState,
+  type TopologySimConfig,
+} from '../../packages/core-graph/src/index.ts';
+
+interface SynthLayout {
+  nodeCount: number;
+  countL1: number;
+  clusterL1: Uint32Array;
+  clusterL0: Uint32Array;
+  flags: Uint8Array;
+  edgeSources: Uint32Array;
+  edgeTargets: Uint32Array;
+  edgeWeights: Float32Array;
+  edgeKindFlags: Uint8Array;
+  masses: Float32Array;
+  fullCsr: ReturnType<typeof buildCsrAndMasses>['full'];
+}
+
+function buildThreeMegaGraph(): SynthLayout {
+  const sizes = [90, 84, 78, 28, 24, 20, 18];
+  const nodeCount = sizes.reduce((a, b) => a + b, 0);
+  const clusterL1 = new Uint32Array(nodeCount);
+  const clusterL0 = new Uint32Array(nodeCount);
+  const starts: number[] = [];
+  let cursor = 0;
+  for (let c = 0; c < sizes.length; c++) {
+    starts.push(cursor);
+    for (let k = 0; k < sizes[c]!; k++) {
+      clusterL1[cursor] = c;
+      clusterL0[cursor] = c;
+      cursor++;
+    }
+  }
+
+  const src: number[] = [];
+  const dst: number[] = [];
+  const w: number[] = [];
+  for (let c = 0; c < sizes.length; c++) {
+    const s = starts[c]!;
+    const sz = sizes[c]!;
+    // Hub-and-spoke: con k_tax alto el hub masivo no debe salir disparado por el rayo radial.
+    for (let i = 1; i < sz; i++) {
+      src.push(s);
+      dst.push(s + i);
+      w.push(0.72);
+    }
+    for (let i = 1; i < sz - 1; i++) {
+      src.push(s + i);
+      dst.push(s + i + 1);
+      w.push(0.28);
+    }
+  }
+  for (let a = 0; a < 3; a++) {
+    src.push(starts[a]!);
+    dst.push(starts[(a + 1) % 3]!);
+    w.push(0.20);
+  }
+  for (let c = 3; c < sizes.length; c++) {
+    src.push(starts[c]!);
+    dst.push(starts[c % 3]!);
+    w.push(0.16);
+  }
+
+  const flags = new Uint8Array(nodeCount);
+  const info = new Float32Array(nodeCount);
+  for (let c = 0; c < sizes.length; c++) {
+    flags[starts[c]!] = NodeFlag.HUB;
+  }
+  for (let i = 0; i < nodeCount; i++) info[i] = (flags[i]! & NodeFlag.HUB) !== 0 ? 0.9 : 0.35;
+
+  const edgeSources = Uint32Array.from(src);
+  const edgeTargets = Uint32Array.from(dst);
+  const edgeWeights = Float32Array.from(w);
+  const edgeKindFlags = new Uint8Array(src.length).fill(EdgeKindFlag.EXPLICIT_LINK);
+  const csr = buildCsrAndMasses(nodeCount, edgeSources, edgeTargets, edgeWeights, edgeKindFlags, flags, info);
+  return {
+    nodeCount,
+    countL1: sizes.length,
+    clusterL1,
+    clusterL0,
+    flags,
+    edgeSources,
+    edgeTargets,
+    edgeWeights,
+    edgeKindFlags,
+    masses: csr.masses,
+    fullCsr: csr.full,
+  };
+}
+
+function makeState(g: SynthLayout, config: TopologySimConfig): LinLogSimulationState {
+  const positions = new Float32Array(g.nodeCount * 3);
+  fillDeterministicSpherePositions(positions, g.flags, g.nodeCount, DEFAULT_SIM_SEED);
+  const centroidsL1 = new Float32Array(16 * 3);
+  const centroidsL0 = new Float32Array(g.countL1 * 3);
+  const { vaultCenter } = updateClusterCentroids(
+    g.nodeCount,
+    positions,
+    g.flags,
+    g.clusterL1,
+    g.clusterL0,
+    g.countL1,
+    g.countL1,
+    centroidsL1,
+    centroidsL0,
+  );
+  return {
+    nodeCount: g.nodeCount,
+    realCount: g.nodeCount,
+    edgeCount: g.edgeSources.length,
+    countL1: g.countL1,
+    countL0: g.countL1,
+    positions,
+    anchorPositions: new Float32Array(positions),
+    forces: new Float32Array(g.nodeCount * 3),
+    prevForces: new Float32Array(g.nodeCount * 3),
+    masses: g.masses,
+    temperatures: new Float32Array(g.nodeCount).fill(1),
+    nodeFlags: g.flags,
+    edgeSources: g.edgeSources,
+    edgeTargets: g.edgeTargets,
+    edgeWeights: g.edgeWeights,
+    edgeKindFlags: g.edgeKindFlags,
+    clusterL1: g.clusterL1,
+    clusterL0: g.clusterL0,
+    centroidsL1,
+    centroidsL0,
+    vaultCenter,
+    fullCsr: g.fullCsr,
+    octree: new FlatOctreePool(Math.max(2048, g.nodeCount * 4)),
+    config,
+    globalSpeed: 0.8,
+    tick: 0,
+    maxTicks: 220,
+    calmTicks: 0,
+    isIncremental: false,
+    state: 'running',
+  };
+}
+
+function runUntilSettled(st: LinLogSimulationState, ticks = 220): void {
+  for (let t = 0; t < ticks; t++) stepLinLogPhysics(st);
+}
+
+function percentileSpan(values: number[]): number {
+  const sorted = values.slice().sort((a, b) => a - b);
+  const lo = sorted[Math.floor((sorted.length - 1) * 0.05)]!;
+  const hi = sorted[Math.floor((sorted.length - 1) * 0.95)]!;
+  return hi - lo;
+}
+
+function maxRadialElongation(st: LinLogSimulationState): number {
+  const { positions, clusterL1, countL1, vaultCenter, nodeCount } = st;
+  const [vcX, vcY, vcZ] = vaultCenter;
+  let maxRatio = 0;
+  for (let c = 0; c < countL1; c++) {
+    let n = 0;
+    let cx = 0;
+    let cy = 0;
+    let cz = 0;
+    for (let i = 0; i < nodeCount; i++) {
+      if (clusterL1[i] !== c) continue;
+      cx += positions[i * 3]!;
+      cy += positions[i * 3 + 1]!;
+      cz += positions[i * 3 + 2]!;
+      n++;
+    }
+    if (n < 12) continue;
+    cx /= n;
+    cy /= n;
+    cz /= n;
+    const rLen = Math.hypot(cx - vcX, cy - vcY, cz - vcZ) || 1;
+    const ux = (cx - vcX) / rLen;
+    const uy = (cy - vcY) / rLen;
+    const uz = (cz - vcZ) / rLen;
+    let rad2 = 0;
+    let tan2 = 0;
+    for (let i = 0; i < nodeCount; i++) {
+      if (clusterL1[i] !== c) continue;
+      const dx = positions[i * 3]! - cx;
+      const dy = positions[i * 3 + 1]! - cy;
+      const dz = positions[i * 3 + 2]! - cz;
+      const rad = dx * ux + dy * uy + dz * uz;
+      rad2 += rad * rad;
+      tan2 += (dx - rad * ux) ** 2 + (dy - rad * uy) ** 2 + (dz - rad * uz) ** 2;
+    }
+    const stdRad = Math.sqrt(rad2 / n);
+    const stdTan = Math.sqrt(tan2 / n);
+    maxRatio = Math.max(maxRatio, stdRad / Math.max(1e-6, stdTan));
+  }
+  return maxRatio;
+}
+
+function axisBalance(st: LinLogSimulationState): { spanX: number; spanY: number; spanZ: number; ratio: number } {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  const zs: number[] = [];
+  for (let i = 0; i < st.nodeCount; i++) {
+    xs.push(st.positions[i * 3]!);
+    ys.push(st.positions[i * 3 + 1]!);
+    zs.push(st.positions[i * 3 + 2]!);
+  }
+  const spanX = percentileSpan(xs);
+  const spanY = percentileSpan(ys);
+  const spanZ = percentileSpan(zs);
+  const ratio = Math.max(spanX, spanY, spanZ) / Math.max(1e-6, Math.min(spanX, spanY, spanZ));
+  return { spanX, spanY, spanZ, ratio };
+}
+
+describe('Zonificación k_tax isotrópica y cáscara orbital 3D fija', () => {
+  it('con ka=2.50, kr=25.5, k_tax=0.120 las comunidades quedan esféricas y el layout no se aplasta', () => {
+    const g = buildThreeMegaGraph();
+    const st = makeState(g, { ...DEFAULT_TOPOLOGY_CONFIG, ka: 2.50, kr: 25.5, ktax: 0.120 });
+    runUntilSettled(st);
+
+    const elong = maxRadialElongation(st);
+    const axes = axisBalance(st);
+    assert.ok(
+      elong <= 1.65,
+      `elongación radial máxima stdRad/stdTan=${elong.toFixed(3)} debe permanecer ≤ 1.65 (esferas, no pinceles)`,
+    );
+    assert.ok(
+      axes.ratio <= 1.75,
+      `balance de ejes maxSpan/minSpan=${axes.ratio.toFixed(3)} (X=${axes.spanX.toFixed(1)}, Y=${axes.spanY.toFixed(1)}, Z=${axes.spanZ.toFixed(1)}) no debe colapsar a pancake`,
+    );
+    for (let i = 0; i < st.positions.length; i++) {
+      assert.equal(Number.isFinite(st.positions[i]!), true);
+    }
+  });
+
+  it('arranque en frío y re-simulación tibia con semilla 202610 coinciden bit a bit bajo zonificación agresiva', () => {
+    assert.equal(DEFAULT_SIM_SEED, 202610);
+    const g = buildThreeMegaGraph();
+    const config = { ...DEFAULT_TOPOLOGY_CONFIG, ka: 2.50, kr: 25.5, ktax: 0.120 };
+
+    const cold = makeState(g, config);
+    runUntilSettled(cold, 80);
+    const coldSnapshot = new Float32Array(cold.positions);
+
+    const warm = makeState(g, config);
+    runUntilSettled(warm, 40);
+    fillDeterministicSpherePositions(warm.positions, warm.nodeFlags, warm.nodeCount, DEFAULT_SIM_SEED);
+    warm.temperatures.fill(1);
+    warm.anchorPositions.set(warm.positions);
+    warm.forces.fill(0);
+    warm.prevForces.fill(0);
+    const { vaultCenter } = updateClusterCentroids(
+      warm.nodeCount,
+      warm.positions,
+      warm.nodeFlags,
+      warm.clusterL1,
+      warm.clusterL0,
+      warm.countL1,
+      warm.countL0,
+      warm.centroidsL1,
+      warm.centroidsL0,
+    );
+    warm.vaultCenter = vaultCenter;
+    warm.globalSpeed = 0.8;
+    warm.tick = 0;
+    warm.calmTicks = 0;
+    warm.state = 'running';
+    runUntilSettled(warm, 80);
+
+    for (let i = 0; i < coldSnapshot.length; i++) {
+      assert.equal(warm.positions[i], coldSnapshot[i], `pos[${i}] difiere entre cold y warm`);
+    }
+  });
+});

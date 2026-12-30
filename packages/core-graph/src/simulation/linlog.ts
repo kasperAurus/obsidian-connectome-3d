@@ -64,20 +64,26 @@ export interface StepPhysicsResult {
  */
 const MAX_ORBITAL_ZONES = 16;
 const GOLDEN_ANGLE_ORBIT = Math.PI * (3 - Math.sqrt(5));
+const LAYOUT_SHELL_MIN = 52;
+const LAYOUT_SHELL_MAX = 112;
 const zoneDirX = new Float32Array(MAX_ORBITAL_ZONES);
 const zoneDirY = new Float32Array(MAX_ORBITAL_ZONES);
 const zoneDirZ = new Float32Array(MAX_ORBITAL_ZONES);
-const zonePushX = new Float32Array(MAX_ORBITAL_ZONES);
-const zonePushY = new Float32Array(MAX_ORBITAL_ZONES);
-const zonePushZ = new Float32Array(MAX_ORBITAL_ZONES);
+const zoneFibX = new Float32Array(MAX_ORBITAL_ZONES);
+const zoneFibY = new Float32Array(MAX_ORBITAL_ZONES);
+const zoneFibZ = new Float32Array(MAX_ORBITAL_ZONES);
+const zoneWeight = new Float32Array(MAX_ORBITAL_ZONES);
+const zoneOrder = new Int32Array(MAX_ORBITAL_ZONES);
 const zoneTargetX = new Float32Array(MAX_ORBITAL_ZONES);
 const zoneTargetY = new Float32Array(MAX_ORBITAL_ZONES);
 const zoneTargetZ = new Float32Array(MAX_ORBITAL_ZONES);
 
 /**
- * Calcula metas orbitales 3D separadas en cáscara esférica para cada comunidad L1
- * cuando `kTax > 0`, evitando el colapso de zonas entre sí y potenciando una zonificación
- * orbital marcada al subir `k_tax` hasta 0.120. Zero-GC sobre buffers de módulo.
+ * Calcula metas orbitales 3D para cada comunidad L1 cuando `kTax > 0`.
+ * La cáscara usa una escala de layout acotada (no persigue `1.65 * meanCentR`)
+ * y mezcla la dirección actual con una espiral de Fibonacci 3D determinista
+ * ordenada por peso e ID, de modo que 3+ megaclusters ocupen X, Y y Z.
+ * Zero-GC sobre buffers de módulo.
  */
 export function computeOrbitalZoneTargets(
   countL1: number,
@@ -87,6 +93,7 @@ export function computeOrbitalZoneTargets(
   outX: Float32Array = zoneTargetX,
   outY: Float32Array = zoneTargetY,
   outZ: Float32Array = zoneTargetZ,
+  communityWeights?: Float32Array,
 ): void {
   const K = Math.min(MAX_ORBITAL_ZONES - 1, Math.max(0, countL1));
   if (K === 0) return;
@@ -94,6 +101,37 @@ export function computeOrbitalZoneTargets(
   const [vcX, vcY, vcZ] = vaultCenter;
   let rSum = 0;
   let active = 0;
+  const kNorm = Math.min(1.0, kTax / 0.12);
+
+  for (let c = 0; c < K; c++) {
+    zoneWeight[c] = communityWeights && c < communityWeights.length ? communityWeights[c]! : 1;
+    zoneOrder[c] = c;
+  }
+  for (let i = 1; i < K; i++) {
+    const id = zoneOrder[i]!;
+    const w = zoneWeight[id]!;
+    let j = i - 1;
+    while (j >= 0) {
+      const oid = zoneOrder[j]!;
+      const ow = zoneWeight[oid]!;
+      if (ow > w || (ow === w && oid < id)) break;
+      zoneOrder[j + 1] = oid;
+      j--;
+    }
+    zoneOrder[j + 1] = id;
+  }
+
+  for (let rank = 0; rank < K; rank++) {
+    const c = zoneOrder[rank]!;
+    const y = 1 - (2 * (rank + 0.5)) / Math.max(1, K);
+    const rad = Math.sqrt(Math.max(0, 1 - y * y));
+    const th = rank * GOLDEN_ANGLE_ORBIT;
+    zoneFibX[c] = Math.cos(th) * rad;
+    zoneFibY[c] = y;
+    zoneFibZ[c] = Math.sin(th) * rad;
+  }
+
+  const fibBlend = 0.30 + 0.50 * kNorm;
 
   for (let c = 0; c < K; c++) {
     const c3 = c * 3;
@@ -101,64 +139,41 @@ export function computeOrbitalZoneTargets(
     const dy = (centroidsL1[c3 + 1] ?? vcY) - vcY;
     const dz = (centroidsL1[c3 + 2] ?? vcZ) - vcZ;
     const len = Math.hypot(dx, dy, dz);
+    let dirX: number;
+    let dirY: number;
+    let dirZ: number;
     if (len > 1e-3) {
-      zoneDirX[c] = dx / len;
-      zoneDirY[c] = dy / len;
-      zoneDirZ[c] = dz / len;
+      dirX = dx / len;
+      dirY = dy / len;
+      dirZ = dz / len;
       rSum += len;
       active++;
     } else {
-      // Dirección Fibonacci determinista si un centroide nace colapsado en el núcleo
-      const y = 1 - (2 * (c + 0.5)) / Math.max(1, K);
-      const rad = Math.sqrt(Math.max(0, 1 - y * y));
-      const th = c * GOLDEN_ANGLE_ORBIT;
-      zoneDirX[c] = Math.cos(th) * rad;
-      zoneDirY[c] = y;
-      zoneDirZ[c] = Math.sin(th) * rad;
+      dirX = zoneFibX[c]!;
+      dirY = zoneFibY[c]!;
+      dirZ = zoneFibZ[c]!;
     }
+    let nx = dirX * (1 - fibBlend) + zoneFibX[c]! * fibBlend;
+    let ny = dirY * (1 - fibBlend) + zoneFibY[c]! * fibBlend;
+    let nz = dirZ * (1 - fibBlend) + zoneFibZ[c]! * fibBlend;
+    const nLen = Math.hypot(nx, ny, nz);
+    if (nLen > 1e-6) {
+      nx /= nLen;
+      ny /= nLen;
+      nz /= nLen;
+    } else {
+      nx = zoneFibX[c]!;
+      ny = zoneFibY[c]!;
+      nz = zoneFibZ[c]!;
+    }
+    zoneDirX[c] = nx;
+    zoneDirY[c] = ny;
+    zoneDirZ[c] = nz;
   }
 
-  // Separación angular inter-zona sobre la esfera unitaria (O(K^2), K <= 15)
-  const sepWeight = Math.min(1.0, kTax / 0.06) * 0.42;
-  if (K > 1 && sepWeight > 1e-5) {
-    zonePushX.fill(0, 0, K);
-    zonePushY.fill(0, 0, K);
-    zonePushZ.fill(0, 0, K);
-    for (let a = 0; a < K; a++) {
-      const ax = zoneDirX[a]!;
-      const ay = zoneDirY[a]!;
-      const az = zoneDirZ[a]!;
-      for (let b = a + 1; b < K; b++) {
-        const dx = ax - zoneDirX[b]!;
-        const dy = ay - zoneDirY[b]!;
-        const dz = az - zoneDirZ[b]!;
-        const d2 = dx * dx + dy * dy + dz * dz + 0.08;
-        const inv = sepWeight / d2;
-        zonePushX[a] = zonePushX[a]! + dx * inv;
-        zonePushY[a] = zonePushY[a]! + dy * inv;
-        zonePushZ[a] = zonePushZ[a]! + dz * inv;
-        zonePushX[b] = zonePushX[b]! - dx * inv;
-        zonePushY[b] = zonePushY[b]! - dy * inv;
-        zonePushZ[b] = zonePushZ[b]! - dz * inv;
-      }
-    }
-    for (let c = 0; c < K; c++) {
-      const nx = zoneDirX[c]! + zonePushX[c]!;
-      const ny = zoneDirY[c]! + zonePushY[c]!;
-      const nz = zoneDirZ[c]! + zonePushZ[c]!;
-      const nLen = Math.hypot(nx, ny, nz);
-      if (nLen > 1e-6) {
-        zoneDirX[c] = nx / nLen;
-        zoneDirY[c] = ny / nLen;
-        zoneDirZ[c] = nz / nLen;
-      }
-    }
-  }
-
-  const meanCentR = Math.max(30, active > 0 ? rSum / active : 48);
-  const kNorm = Math.min(1.0, kTax / 0.12);
-  const targetShellR = meanCentR * (1.0 + 0.65 * kNorm);
-  const orbitalBlend = 0.14 + 0.56 * kNorm;
+  const rawScale = active > 0 ? rSum / active : 64;
+  const targetShellR = Math.min(LAYOUT_SHELL_MAX, Math.max(LAYOUT_SHELL_MIN, rawScale));
+  const orbitalBlend = 0.16 + 0.52 * kNorm;
 
   for (let c = 0; c < K; c++) {
     const c3 = c * 3;
@@ -274,7 +289,13 @@ export function stepLinLogPhysics(st: LinLogSimulationState): StepPhysicsResult 
   );
 
   if (kTax > 0 && st.countL1 > 0) {
-    computeOrbitalZoneTargets(st.countL1, centroidsL1, st.vaultCenter, kTax);
+    zoneWeight.fill(0);
+    for (let i = 0; i < nodeCount; i++) {
+      if (((nodeFlags[i] ?? 0) & NodeFlag.FUTURE) !== 0) continue;
+      const c = clusterL1[i]!;
+      if (c < MAX_ORBITAL_ZONES - 1) zoneWeight[c] = zoneWeight[c]! + masses[i]!;
+    }
+    computeOrbitalZoneTargets(st.countL1, centroidsL1, st.vaultCenter, kTax, zoneTargetX, zoneTargetY, zoneTargetZ, zoneWeight);
   }
 
   let totalSwing = 0;
@@ -298,12 +319,34 @@ export function stepLinLogPhysics(st: LinLogSimulationState): StepPhysicsResult 
     if (kTax > 0) {
       const c = clusterL1[i]!;
       if (c < st.countL1 && c < MAX_ORBITAL_ZONES - 1) {
-        // Atracción escalada por masa: hubs anclan sectores orbitales diferenciados alrededor del núcleo
-        const massFactor = 0.75 + 0.45 * Math.min(3.0, Math.log1p(mi));
-        const pull = kTax * massFactor;
-        let tfx = (zoneTargetX[c]! - px) * pull;
-        let tfy = (zoneTargetY[c]! - py) * pull;
-        let tfz = (zoneTargetZ[c]! - pz) * pull;
+        const c3 = c * 3;
+        const coreX = centroidsL1[c3] ?? px;
+        const coreY = centroidsL1[c3 + 1] ?? py;
+        const coreZ = centroidsL1[c3 + 2] ?? pz;
+        const dx = px - coreX;
+        const dy = py - coreY;
+        const dz = pz - coreZ;
+        const dist = Math.hypot(dx, dy, dz);
+
+        // Atracción isotrópica al núcleo esférico: los hubs se anclan dentro, no se expulsan.
+        const hubBoost = ((nodeFlags[i] ?? 0) & NodeFlag.HUB) !== 0 ? 1.22 : 1.0;
+        const massFactor = 0.82 + 0.48 * Math.min(3.0, Math.log1p(mi));
+        const pull = kTax * massFactor * hubBoost;
+        let tfx = (coreX - px) * pull;
+        let tfy = (coreY - py) * pull;
+        let tfz = (coreZ - pz) * pull;
+
+        // Cáscara local suave: conserva volumen esférico intra-comunidad sin estirar el rayo radial.
+        const kNormLocal = Math.min(1.0, kTax / 0.12);
+        const localShell = 16.0 + 7.5 * Math.min(3.0, Math.log1p(Math.max(1, zoneWeight[c]!)));
+        if (dist > 1e-4) {
+          const radialErr = dist - localShell;
+          const shellGain = kTax * (0.18 + 0.28 * kNormLocal);
+          tfx -= (dx / dist) * radialErr * shellGain;
+          tfy -= (dy / dist) * radialErr * shellGain;
+          tfz -= (dz / dist) * radialErr * shellGain;
+        }
+
         const tfMag = Math.hypot(tfx, tfy, tfz);
         if (tfMag > 18.0) {
           const sc = 18.0 / tfMag;
@@ -314,6 +357,41 @@ export function stepLinLogPhysics(st: LinLogSimulationState): StepPhysicsResult 
         forces[i3] = forces[i3]! + tfx;
         forces[i3 + 1] = forces[i3 + 1]! + tfy;
         forces[i3 + 2] = forces[i3 + 2]! + tfz;
+
+        // Traslación rígida de la comunidad hacia su sector orbital (misma fuerza para todos los miembros).
+        const kNorm = Math.min(1.0, kTax / 0.12);
+        const orbitGain = kTax * (0.70 + 0.90 * kNorm);
+        let ofx = (zoneTargetX[c]! - coreX) * orbitGain;
+        let ofy = (zoneTargetY[c]! - coreY) * orbitGain;
+        let ofz = (zoneTargetZ[c]! - coreZ) * orbitGain;
+        const ofMag = Math.hypot(ofx, ofy, ofz);
+        if (ofMag > 10.0) {
+          const sc = 10.0 / ofMag;
+          ofx *= sc;
+          ofy *= sc;
+          ofz *= sc;
+        }
+        forces[i3] = forces[i3]! + ofx;
+        forces[i3 + 1] = forces[i3 + 1]! + ofy;
+        forces[i3 + 2] = forces[i3 + 2]! + ofz;
+      }
+
+      const c0 = st.clusterL0[i]!;
+      if (c0 < st.countL0 && c0 * 3 + 2 < st.centroidsL0.length) {
+        const l0Pull = kTax * (0.16 + 0.22 * Math.min(1.0, kTax / 0.12));
+        let lfx = (st.centroidsL0[c0 * 3]! - px) * l0Pull;
+        let lfy = (st.centroidsL0[c0 * 3 + 1]! - py) * l0Pull;
+        let lfz = (st.centroidsL0[c0 * 3 + 2]! - pz) * l0Pull;
+        const lfMag = Math.hypot(lfx, lfy, lfz);
+        if (lfMag > 8.0) {
+          const sc = 8.0 / lfMag;
+          lfx *= sc;
+          lfy *= sc;
+          lfz *= sc;
+        }
+        forces[i3] = forces[i3]! + lfx;
+        forces[i3 + 1] = forces[i3 + 1]! + lfy;
+        forces[i3 + 2] = forces[i3 + 2]! + lfz;
       }
     }
 
