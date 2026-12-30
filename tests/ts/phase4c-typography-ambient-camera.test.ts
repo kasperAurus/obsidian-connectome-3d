@@ -4,6 +4,7 @@ import {
   AMBIENT_DUST_COUNT,
   AMBIENT_DUST_MAX,
   AMBIENT_NEBULA_MAX,
+  AMBIENT_NEBULA_VERTEX_SHADER,
   DEFAULT_THEME_CONFIG,
   EDGE_FRAGMENT_SHADER,
   EDGE_VERTEX_SHADER,
@@ -204,6 +205,15 @@ describe('Fase 4C · vacío vivo y acabado óptico', () => {
     assert.equal(HUB_FRAGMENT_SHADER.includes('vFocus < 0.5'), true);
     assert.equal(EDGE_FRAGMENT_SHADER.includes('vFoc < 0.5'), true);
     assert.equal(DEFAULT_THEME_CONFIG.ambientVoid, 0.38);
+  });
+
+  it('el fade de nebulosa crece con uCamDist y no invierte smoothstep', () => {
+    assert.equal(AMBIENT_NEBULA_VERTEX_SHADER.includes('1.0 - smoothstep'), false);
+    assert.equal(
+      AMBIENT_NEBULA_VERTEX_SHADER.includes('smoothstep(uLayoutRadius * 0.28, uLayoutRadius * 1.05, uCamDist)'),
+      true,
+    );
+    assert.equal(TONEMAP_FRAGMENT_SHADER.includes('uAmbientVoid'), true);
   });
 
   it('persiste ambientVoid en prefs v1', () => {

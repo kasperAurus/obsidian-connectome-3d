@@ -22,8 +22,8 @@ void main() {
   p.y += cos(uTime * 0.05 + aPhase * 3.3) * 1.4;
   p.z += sin(uTime * 0.06 + aPhase * 5.2) * 1.6;
   gl_Position = uViewProj * vec4(p, 1.0);
-  gl_PointSize = mix(1.15, 2.35, aPhase) * uPixelScale;
-  vAlpha = uOpacity * (0.045 + 0.055 * drift);
+  gl_PointSize = mix(1.45, 3.10, aPhase) * uPixelScale;
+  vAlpha = uOpacity * (0.20 + 0.24 * drift);
 }
 `;
 
@@ -36,7 +36,7 @@ void main() {
   float r2 = dot(uv, uv);
   if (r2 > 1.0) discard;
   float mask = exp(-r2 * 3.4);
-  fragColor = vec4(vec3(0.62, 0.72, 0.88) * mask, vAlpha * mask);
+  fragColor = vec4(vec3(0.68, 0.78, 0.95), vAlpha * mask);
 }
 `;
 
@@ -56,7 +56,7 @@ out vec2 vUv;
 out vec3 vColor;
 out float vAlpha;
 void main() {
-  float fade = 1.0 - smoothstep(uLayoutRadius * 0.28, uLayoutRadius * 0.92, uCamDist);
+  float fade = smoothstep(uLayoutRadius * 0.28, uLayoutRadius * 1.05, uCamDist);
   float worldR = max(8.0, aRadius);
   vec3 world = aCenter + (uCamRight * aCorner.x + uCamUp * aCorner.y) * worldR;
   gl_Position = uViewProj * vec4(world, 1.0);
@@ -76,7 +76,7 @@ void main() {
   float r2 = dot(vUv, vUv);
   if (r2 > 1.0) discard;
   float mask = exp(-r2 * 2.15) * (1.0 - smoothstep(0.72, 1.0, r2));
-  fragColor = vec4(vColor * mask, vAlpha * mask);
+  fragColor = vec4(vColor, vAlpha * mask);
 }
 `;
 
@@ -165,7 +165,7 @@ export function buildAmbientNebulae(dataset: GraphDataset, out: AmbientNebula[])
   for (let k = 0; k < groups && n < AMBIENT_NEBULA_MAX; k++) {
     const m = accN[k]!;
     if (m <= 0) continue;
-    const radius = Math.max(18, (b.clusterRadii[k] ?? 24) * 2.4);
+    const radius = Math.max(24, (b.clusterRadii[k] ?? 28) * 2.85);
     out[n] = {
       x: accX[k]! / m,
       y: accY[k]! / m,

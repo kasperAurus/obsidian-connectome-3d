@@ -691,7 +691,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
         gl.uniformMatrix4fv(this.uNebula.uViewProj!, false, this.viewProjMat);
         gl.uniform3fv(this.uNebula.uCamRight!, this.camRightScratch);
         gl.uniform3fv(this.uNebula.uCamUp!, this.camUpScratch);
-        gl.uniform1f(this.uNebula.uOpacity!, opacity * 0.12);
+        gl.uniform1f(this.uNebula.uOpacity!, opacity * 0.26);
         gl.uniform1f(this.uNebula.uCamDist!, camDist);
         gl.uniform1f(this.uNebula.uLayoutRadius!, this.layoutRadius);
         gl.bindVertexArray(this.vaoNebula);
@@ -1287,6 +1287,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       gl.uniform1f(this.uTone.uNoPastel!, noPastel);
       gl.uniform1f(this.uTone.uBloom!, useBloom ? bloomAmt : 0.0);
       gl.uniform1f(this.uTone.uToneMapper!, toneMapperUniform(toneMapper));
+      gl.uniform1f(this.uTone.uAmbientVoid!, Math.max(0, Math.min(1, theme.ambientVoid ?? DEFAULT_AMBIENT_VOID)));
 
       gl.bindVertexArray(this.vaoTone);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -1927,7 +1928,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       'uFrustum0', 'uFrustum1', 'uFrustum2', 'uFrustum3', 'uFrustum4', 'uFrustum5',
       'uLensMode', 'uClusterColor', 'uClusterOklab', 'uClusterCentroid', 'uClusterVisible',
     ]);
-    this.uTone = this.lookupUniforms(gl, this.progTone, ['uHdrTex', 'uBloomTex', 'uCoreSoften', 'uHdrGain', 'uNoPastel', 'uBloom', 'uToneMapper']);
+    this.uTone = this.lookupUniforms(gl, this.progTone, ['uHdrTex', 'uBloomTex', 'uCoreSoften', 'uHdrGain', 'uNoPastel', 'uBloom', 'uToneMapper', 'uAmbientVoid']);
     this.uPts = this.lookupUniforms(gl, this.progPts, [
       'uViewProj', 'uCamPos', 'uTime', 'uBreathAmp', 'uViewportH', 'uGlobalSize',
       'uHubScale', 'uFogDensity', 'uCoreGradient', 'uNoPastel', 'uSphereStyle', 'uLensMode', 'uMatCap',

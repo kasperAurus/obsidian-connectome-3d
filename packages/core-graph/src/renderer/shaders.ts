@@ -1440,6 +1440,7 @@ uniform float uHdrGain;
 uniform float uNoPastel;
 uniform float uBloom;
 uniform float uToneMapper;
+uniform float uAmbientVoid;
 out vec4 fragColor;
 
 vec3 linearToSrgb(vec3 c) {
@@ -1508,6 +1509,8 @@ void main() {
   vec2 ndc = vUv * 2.0 - 1.0;
   float radial = length(ndc);
   float vignette = 1.0 - 0.08 * smoothstep(0.42, 1.18, radial);
+  float voidCore = 1.0 - smoothstep(0.12, 1.18, radial);
+  srgb += vec3(0.006, 0.011, 0.022) * uAmbientVoid * voidCore;
   srgb *= vignette;
   float n1 = ign(gl_FragCoord.xy);
   float n2 = ign(gl_FragCoord.xy + vec2(19.19, 47.47));
