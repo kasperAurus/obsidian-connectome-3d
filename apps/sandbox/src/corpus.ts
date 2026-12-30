@@ -5,6 +5,7 @@ import {
   EdgeKindFlag,
   NodeFlag,
   allocateSimulationBuffers,
+  fillEdgeRelTypes,
   buildCsrAndMasses,
   createDeterministicRng,
   fillDeterministicSpherePositions,
@@ -281,6 +282,7 @@ export function generateOrganicCorpus(totalNodes: number, seed = DEFAULT_SIM_SEE
       kindFlags: item.kindFlags,
     };
   }
+  fillEdgeRelTypes(buffers, edges);
 
   const csrData = buildCsrAndMasses(
     totalNodes,
@@ -451,6 +453,7 @@ export function materializeClassicTagNodes(base: GraphDataset, tagEdgeWeight = 0
     buffers.edgeWeights[e] = edge.weight;
     buffers.edgeKindFlags[e] = edge.kindFlags;
   }
+  fillEdgeRelTypes(buffers, allEdges);
 
   const csrData = buildCsrAndMasses(
     totalN,
@@ -653,6 +656,7 @@ export function injectIncrementalNotes(
     buffers.edgeWeights[e] = edge.weight;
     buffers.edgeKindFlags[e] = edge.kindFlags;
   }
+  fillEdgeRelTypes(buffers, allEdges);
 
   const csrData = buildCsrAndMasses(
     newN,
@@ -716,6 +720,8 @@ interface RawJsonEdge {
   weight?: number;
   bidirectional?: boolean;
   embed?: boolean;
+  predicate?: string;
+  type?: string;
 }
 
 interface RawJsonGraph {
@@ -812,12 +818,14 @@ export function parseJsonGraphDataset(rawText: string, fileName: string): GraphD
     const weight =
       typeof re.weight === 'number' ? Math.max(0.05, Math.min(1, re.weight)) : isFut ? 0.22 : 0.68;
 
+    const predicate = typeof re.predicate === 'string' ? re.predicate : typeof re.type === 'string' ? re.type : undefined;
     edges.push({
       index: edges.length,
       sourceIndex: s,
       targetIndex: t,
       weight,
-      kindFlags,
+      kindFlags: predicate ? kindFlags | EdgeKindFlag.TYPED_PREDICATE : kindFlags,
+      predicate,
     });
   }
 
@@ -840,6 +848,7 @@ export function parseJsonGraphDataset(rawText: string, fileName: string): GraphD
     buffers.edgeWeights[e] = edge.weight;
     buffers.edgeKindFlags[e] = edge.kindFlags;
   }
+  fillEdgeRelTypes(buffers, edges);
 
   const csrData = buildCsrAndMasses(
     N,

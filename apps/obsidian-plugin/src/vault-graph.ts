@@ -5,6 +5,7 @@ import {
   NodeFlag,
   TYPED_PREDICATES,
   allocateSimulationBuffers,
+  fillEdgeRelTypes,
   buildCsrAndMasses,
   buildUndirectedNeighborSets,
   canonicalizeClass,
@@ -520,7 +521,9 @@ export function buildVaultGraphDataset(
       kindFlags: pred ? item.kindFlags | EdgeKindFlag.TYPED_PREDICATE : item.kindFlags,
       predicate: pred,
     };
+    if (pred) buffers.edgeKindFlags[e] = edges[e]!.kindFlags;
   }
+  fillEdgeRelTypes(buffers, edges);
 
   const csrData = buildCsrAndMasses(
     totalNodes,
@@ -860,6 +863,7 @@ function buildEmptyVaultPlaceholder(datasetId: string): GraphDataset {
     EdgeKindFlag.BIDIRECTIONAL,
     EdgeKindFlag.FUTURE_LINK,
   ]);
+  fillEdgeRelTypes(buffers, edges);
   buffers.clusterColorsRgb.set(c0Rgb, 0);
   buffers.clusterColorsRgb.set(c1Rgb, 3);
 

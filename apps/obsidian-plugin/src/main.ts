@@ -1,4 +1,4 @@
-import type { ColorPaletteMode, FocusMode, LensMode, SphereStyle, VisualThemeId } from '@core-graph';
+import type { ColorPaletteMode, FocusMode, LensMode, SphereStyle, ToneMapperId, VisualThemeId } from '@core-graph';
 import { Plugin, type WorkspaceLeaf } from 'obsidian';
 import { ConnectomeGraphView, VIEW_TYPE_CONNECTOME } from './view';
 
@@ -31,6 +31,7 @@ export interface ConnectomePluginSettings {
   depthAttenuation: number;
   bloom: number;
   bloomThreshold: number;
+  toneMapper: ToneMapperId;
   galaxiaEstelar: boolean;
   // Lentes y foco
   lensMode: LensMode;
@@ -74,6 +75,7 @@ export const DEFAULT_CONNECTOME_SETTINGS: ConnectomePluginSettings = {
   depthAttenuation: 0.45,
   bloom: 0.40,
   bloomThreshold: 0.85,
+  toneMapper: 'peak',
   galaxiaEstelar: false,
   lensMode: 'topics',
   focusMode: 'global',

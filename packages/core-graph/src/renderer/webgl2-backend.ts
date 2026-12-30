@@ -35,8 +35,18 @@ import {
   applyColorPalette,
   applyVisualPalette,
   resolveEffectivePaletteMode,
+  resolveHoloBackground,
   resolveNoPastel,
 } from '../visual/palettes';
+import {
+  fillClusterOklabFromLinear,
+  linearizeSrgbBuffer,
+  resolveFramebufferClearColor,
+  resolveHdrGain,
+  resolveToneMapper,
+  toneMapperUniform,
+} from '../visual/color';
+import { packEdgeMetaW, resolveEdgeRelType, syncDatasetEdgeRelTypes } from './reltype';
 import {
   computeMeanNodeCentroidDistance,
   fillHoloRingVertices,
@@ -201,6 +211,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
   private readonly projMat = mat4Create();
   private readonly viewProjMat = mat4Create();
   private readonly clusterColorUniform = new Float32Array(16 * 3);
+  private readonly clusterOklabUniform = new Float32Array(16 * 3);
   private readonly clusterCentroidUniform = new Float32Array(16 * 3);
   private readonly clusterVisibleUniform = new Float32Array(16);
   private pixelWidth = 1;
@@ -262,6 +273,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
 
   public uploadDataset(dataset: GraphDataset): void {
     this.dataset = dataset;
+    syncDatasetEdgeRelTypes(dataset);
     const gl = this.gl;
     if (!gl || this.contextLost) return;
 
@@ -760,6 +772,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       this.ensureHdrTarget(this.pixelWidth, this.pixelHeight);
     }
     const useHdrPass = this.hdrReady && this.progTone !== null;
+    const linearOutput = useHdrPass ? 1.0 : 0.0;
     if (useHdrPass) {
       this.ensureHdrTarget(this.pixelWidth, this.pixelHeight);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.hdrFbo);
@@ -767,7 +780,9 @@ export class WebGL2RendererBackend implements IRendererBackend {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
     gl.viewport(0, 0, this.pixelWidth, this.pixelHeight);
-    gl.clearColor(0, 0, 0, 1);
+    const bgHex = resolveHoloBackground(paletteMode, theme.backgroundColorHex);
+    const clearRgb = resolveFramebufferClearColor(bgHex, useHdrPass);
+    gl.clearColor(clearRgb[0], clearRgb[1], clearRgb[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     let drawCalls = 0;
 
@@ -781,6 +796,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
         gl.useProgram(this.progRing);
         gl.uniformMatrix4fv(this.uRing.uViewProj!, false, this.viewProjMat);
+        gl.uniform1f(this.uRing.uLinearOutput!, linearOutput);
         gl.bindVertexArray(this.vaoRing);
         gl.drawArrays(gl.LINES, 0, this.ringVertCount);
         drawCalls++;
@@ -823,6 +839,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       gl.uniform1f(this.uEdge.uCamDist!, camDist);
       gl.uniform1f(this.uEdge.uEdgeThinning!, theme.edgeThinning ?? 1.00);
       gl.uniform1f(this.uEdge.uDepthAtten!, phase3c.uDepthAtten);
+      gl.uniform1f(this.uEdge.uLinearOutput!, linearOutput);
       gl.uniform1f(this.uEdge.uSynapticPulse!, phase3c.uSynapticPulse);
       gl.uniform1f(this.uEdge.uSynapticPulseSpeed!, theme.synapticPulseSpeed ?? 0.55);
       gl.uniform4fv(this.uEdge.uFrustum0!, this.frustumPlanes.subarray(0, 4));
@@ -833,6 +850,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       gl.uniform4fv(this.uEdge.uFrustum5!, this.frustumPlanes.subarray(20, 24));
       gl.uniform1i(this.uEdge.uLensMode!, lensMode);
       gl.uniform3fv(this.uEdge.uClusterColor!, this.clusterColorUniform);
+      gl.uniform3fv(this.uEdge.uClusterOklab!, this.clusterOklabUniform);
       gl.uniform3fv(this.uEdge.uClusterCentroid!, this.clusterCentroidUniform);
       gl.uniform1fv(this.uEdge.uClusterVisible!, this.clusterVisibleUniform);
 
@@ -875,6 +893,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       gl.uniform1f(this.uPts.uHubHierarchy!, phase3c.uHubHierarchy);
       gl.uniform1f(this.uPts.uCamDist!, camDist);
       gl.uniform1f(this.uPts.uDepthAtten!, phase3c.uDepthAtten);
+      gl.uniform1f(this.uPts.uLinearOutput!, linearOutput);
       gl.uniform1f(this.uPts.uHoloGold!, holoGold);
       gl.uniform1i(this.uPts.uSphereStyle!, blackHole ? 5 : sphereStyle);
       gl.uniform1i(this.uPts.uLensMode!, lensMode);
@@ -919,6 +938,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       gl.uniform1f(this.uHub.uHubHierarchy!, phase3c.uHubHierarchy);
       gl.uniform1f(this.uHub.uCamDist!, camDist);
       gl.uniform1f(this.uHub.uDepthAtten!, phase3c.uDepthAtten);
+      gl.uniform1f(this.uHub.uLinearOutput!, linearOutput);
       gl.uniform1f(this.uHub.uHoloGold!, holoGold);
       gl.uniform1i(this.uHub.uSphereStyle!, blackHole ? 5 : sphereStyle);
       gl.uniform1i(this.uHub.uLensMode!, lensMode);
@@ -988,10 +1008,12 @@ export class WebGL2RendererBackend implements IRendererBackend {
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, useBloom ? this.bloomTexA : this.hdrTex);
       gl.uniform1i(this.uTone.uBloomTex!, 1);
+      const toneMapper = resolveToneMapper(theme.toneMapper);
       gl.uniform1f(this.uTone.uCoreSoften!, theme.hdrCoreSoften ?? 1.05);
-      gl.uniform1f(this.uTone.uHdrGain!, 1.38);
+      gl.uniform1f(this.uTone.uHdrGain!, resolveHdrGain(theme.hdrExposure, toneMapper));
       gl.uniform1f(this.uTone.uNoPastel!, noPastel);
       gl.uniform1f(this.uTone.uBloom!, useBloom ? bloomAmt : 0.0);
+      gl.uniform1f(this.uTone.uToneMapper!, toneMapperUniform(toneMapper));
 
       gl.bindVertexArray(this.vaoTone);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -1242,6 +1264,9 @@ export class WebGL2RendererBackend implements IRendererBackend {
     } else {
       applyColorPalette(this.clusterColorUniform, 'cosmic');
     }
+
+    linearizeSrgbBuffer(this.clusterColorUniform);
+    fillClusterOklabFromLinear(this.clusterColorUniform, this.clusterOklabUniform);
   }
 
   private rebuildEdgeDrawOrder(dataset: GraphDataset): void {
@@ -1284,7 +1309,8 @@ export class WebGL2RendererBackend implements IRendererBackend {
       this.edgeMetaArr[e4 + 1] = this.displayClusterId(b, s);
       this.edgeMetaArr[e4 + 2] = this.displayClusterId(b, t);
       const leafBit = (this.edgeLeafFlags[e] ?? 0) !== 0 ? LEAF_EDGE_META_BIT : 0;
-      this.edgeMetaArr[e4 + 3] = (b.edgeKindFlags[e]! | leafBit);
+      const relType = resolveEdgeRelType(b, e, dataset.edges[e]);
+      this.edgeMetaArr[e4 + 3] = packEdgeMetaW(b.edgeKindFlags[e]!, relType, leafBit);
 
       this.edgeStateArr[e4] = b.edgeFocusState[e * 2] ?? 1.0;
       this.edgeStateArr[e4 + 1] = b.edgeFocusState[e * 2 + 1] ?? 0.0;
@@ -1444,26 +1470,26 @@ export class WebGL2RendererBackend implements IRendererBackend {
       'uIdleBright', 'uColorInt', 'uOpacity', 'uPulses', 'uFogDensity', 'uAdditiveMode',
       'uEdgeWidth', 'uEdgeHierarchy', 'uEdgeColorVar', 'uEdgeDensity', 'uHdrMode',
       'uCoreGradient', 'uNoPastel',
-      'uUseCubic', 'uCamDist', 'uEdgeThinning', 'uDepthAtten',
+      'uUseCubic', 'uCamDist', 'uEdgeThinning', 'uDepthAtten', 'uLinearOutput',
       'uSynapticPulse', 'uSynapticPulseSpeed',
       'uFrustum0', 'uFrustum1', 'uFrustum2', 'uFrustum3', 'uFrustum4', 'uFrustum5',
-      'uLensMode', 'uClusterColor', 'uClusterCentroid', 'uClusterVisible',
+      'uLensMode', 'uClusterColor', 'uClusterOklab', 'uClusterCentroid', 'uClusterVisible',
     ]);
-    this.uTone = this.lookupUniforms(gl, this.progTone, ['uHdrTex', 'uBloomTex', 'uCoreSoften', 'uHdrGain', 'uNoPastel', 'uBloom']);
+    this.uTone = this.lookupUniforms(gl, this.progTone, ['uHdrTex', 'uBloomTex', 'uCoreSoften', 'uHdrGain', 'uNoPastel', 'uBloom', 'uToneMapper']);
     this.uPts = this.lookupUniforms(gl, this.progPts, [
       'uViewProj', 'uCamPos', 'uTime', 'uBreathAmp', 'uViewportH', 'uGlobalSize',
       'uHubScale', 'uFogDensity', 'uCoreGradient', 'uNoPastel', 'uSphereStyle', 'uLensMode', 'uMatCap',
       'uIdleBright', 'uColorInt', 'uOpacity', 'uLodDebug', 'uClusterColor', 'uClusterCentroid', 'uClusterVisible',
-      'uHubHierarchy', 'uCamDist', 'uDepthAtten', 'uHoloGold',
+      'uHubHierarchy', 'uCamDist', 'uDepthAtten', 'uHoloGold', 'uLinearOutput',
     ]);
     this.uHub = this.lookupUniforms(gl, this.progHub, [
       'uView', 'uProj', 'uCamPos', 'uTime', 'uBreathAmp', 'uGlobalSize',
       'uHubScale', 'uFogDensity', 'uInjectPulse', 'uSphereStyle', 'uLensMode', 'uMatCap',
       'uIdleBright', 'uColorInt', 'uOpacity', 'uLodDebug', 'uClusterColor', 'uClusterVisible',
-      'uHubHierarchy', 'uCamDist', 'uDepthAtten', 'uHoloGold',
+      'uHubHierarchy', 'uCamDist', 'uDepthAtten', 'uHoloGold', 'uLinearOutput',
     ]);
     this.uWire = this.lookupUniforms(gl, this.progWire, ['uViewProj', 'uCenter', 'uRadius']);
-    this.uRing = this.lookupUniforms(gl, this.progRing, ['uViewProj']);
+    this.uRing = this.lookupUniforms(gl, this.progRing, ['uViewProj', 'uLinearOutput']);
     this.uBloomBright = this.lookupUniforms(gl, this.progBloomBright, ['uHdrTex', 'uBloomThreshold']);
     this.uBloomBlur = this.lookupUniforms(gl, this.progBloomBlur, ['uSrcTex', 'uDirection']);
 

@@ -16,6 +16,7 @@ const entries = [
   { src: 'tests/ts/phase3b.test.ts', out: 'phase3b.test.mjs' },
   { src: 'tests/ts/slider-smoothness.test.ts', out: 'slider-smoothness.test.mjs' },
   { src: 'tests/ts/phase3c.test.ts', out: 'phase3c.test.mjs' },
+  { src: 'tests/ts/phase4a-color-reltype.test.ts', out: 'phase4a-color-reltype.test.mjs' },
 ];
 
 for (const entry of entries) {
@@ -35,7 +36,7 @@ for (const entry of entries) {
 
 const result = spawnSync(
   process.execPath,
-  ['--test', path.join(outDir, 'graph.test.mjs'), path.join(outDir, 'phase2.test.mjs'), path.join(outDir, 'labels-private-indice.test.mjs'), path.join(outDir, 'phase3a.test.mjs'), path.join(outDir, 'phase3b.test.mjs'), path.join(outDir, 'slider-smoothness.test.mjs'), path.join(outDir, 'phase3c.test.mjs')],
+  ['--test', path.join(outDir, 'graph.test.mjs'), path.join(outDir, 'phase2.test.mjs'), path.join(outDir, 'labels-private-indice.test.mjs'), path.join(outDir, 'phase3a.test.mjs'), path.join(outDir, 'phase3b.test.mjs'), path.join(outDir, 'slider-smoothness.test.mjs'), path.join(outDir, 'phase3c.test.mjs'), path.join(outDir, 'phase4a-color-reltype.test.mjs')],
   { stdio: 'inherit' },
 );
 process.exit(result.status ?? 1);

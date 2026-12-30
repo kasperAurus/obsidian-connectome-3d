@@ -55,6 +55,37 @@ export {
   type RecursiveLeidenSplitResult,
 } from './simulation/leiden';
 export { oklchToSrgb, computeOklchPalette } from './simulation/oklch';
+export {
+  srgbChannelToLinear,
+  linearChannelToSrgb,
+  srgbToLinearRgb,
+  linearToSrgbRgb,
+  linearizeSrgbBuffer,
+  hexToSrgbRgb,
+  hexToLinearRgb,
+  linearSrgbToOklab,
+  oklabToLinearSrgb,
+  srgbToOklab,
+  oklabToSrgb,
+  oklabToOklch,
+  oklchToOklab,
+  shortestHueDeltaDeg,
+  mixOklchShortestArc,
+  mixSrgbViaOklch,
+  fillClusterOklabFromLinear,
+  resolveHdrGain,
+  resolveToneMapper,
+  toneMapperUniform,
+  agxPunchyToneMap,
+  interleavedGradientNoise,
+  tpdfIgnDither,
+  resolveFramebufferClearColor,
+  DEFAULT_HDR_EXPOSURE,
+  LEGACY_HDR_GAIN,
+  type ToneMapperId,
+  type OklabTuple,
+  type OklchTuple,
+} from './visual/color';
 export { FlatOctreePool } from './simulation/octree';
 export {
   updateClusterCentroids,
@@ -131,6 +162,22 @@ export {
   type EdgePriorityInput,
   type ThinningQuery,
 } from './renderer/edge-priority';
+export {
+  EdgeRelType,
+  predicateToRelType,
+  relTypeForEdge,
+  fillEdgeRelTypes,
+  syncDatasetEdgeRelTypes,
+  packEdgeMetaW,
+  unpackEdgeMetaW,
+  resolveEdgeRelType,
+  type EdgeRelTypeId,
+} from './renderer/reltype';
+export {
+  ribbonCoreMask,
+  ribbonEnergyCompensation,
+  stableRibbonPerp,
+} from './renderer/ribbon-aa';
 export {
   SemanticLabelOverlay,
   type SemanticZoomTier,

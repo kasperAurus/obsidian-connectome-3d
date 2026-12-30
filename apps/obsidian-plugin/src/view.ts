@@ -187,6 +187,8 @@ export class ConnectomeGraphView extends ItemView {
         depthAttenuation: settings.depthAttenuation ?? 0.45,
         bloom: settings.bloom ?? 0.40,
         bloomThreshold: settings.bloomThreshold ?? 0.85,
+        hdrExposure: 1.08,
+        toneMapper: settings.toneMapper ?? 'peak',
         edgeWidth: 0.72,
         edgeHierarchy: 0.72,
         edgeColorVar: 0.55,
@@ -1692,6 +1694,16 @@ export class ConnectomeGraphView extends ItemView {
     addSlider(blkFibers, 'Bloom selectivo', 0.0, 1.0, 0.01, settings.bloom ?? 0.40, (v) => v.toFixed(2), (bloom) => {
       this.engine?.updateTheme({ bloom });
       this.queueSaveSettings({ bloom });
+    });
+    const agxBtn = blkFibers.createEl('button', {
+      cls: 'c3d-seg-btn c3d-mt-sm' + ((settings.toneMapper ?? 'peak') === 'agx' ? ' is-active' : ''),
+      text: 'AgX Punchy',
+    });
+    this.registerDomEvent(agxBtn, 'click', () => {
+      const next = (this.engine?.getThemeConfig().toneMapper ?? 'peak') === 'agx' ? 'peak' : 'agx';
+      agxBtn.toggleClass('is-active', next === 'agx');
+      this.engine?.updateTheme({ toneMapper: next });
+      this.queueSaveSettings({ toneMapper: next });
     });
     addSlider(blkFibers, 'Niebla de profundidad 3D', 0.0, 0.9, 0.01, settings.fogDensity, (v) => v.toFixed(2), (fogDensity) => {
       this.engine?.updateTheme({ fogDensity });

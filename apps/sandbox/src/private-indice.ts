@@ -1,5 +1,6 @@
 import {
   EdgeKindFlag,
+  fillEdgeRelTypes,
   type GraphDataset,
   type GraphEdge,
   type GraphNode,
@@ -263,6 +264,7 @@ export function indiceMaestroToGraphDataset(input: unknown, fileName = 'indice-m
     from.typedOutgoing!.push({ predicate: src.predicate, targetId: to.id, targetLabel: to.label });
     to.typedIncoming!.push({ predicate: src.predicate, sourceId: from.id, sourceLabel: from.label });
   });
+  fillEdgeRelTypes(ds.buffers, ds.edges);
 
   return ds;
 }
