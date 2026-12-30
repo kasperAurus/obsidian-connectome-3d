@@ -63,15 +63,29 @@ import { ensureDatasetCsr } from '../interaction/pathfinder';
 import {
   computeBundleDensityFactors,
   computeEdgeDrawOrder,
+  computeHubHopDistances,
   copyEdgeP0P1,
   extractFrustumPlanes,
   fillDegreesForPriority,
+  fillEdgeHopAttribs,
   geometricLodSegments,
   isLeafEdge,
   LEAF_EDGE_META_BIT,
   MACRO_CAM_DIST,
   visiblePriorityPrefix,
 } from './edge-priority';
+import {
+  AMBIENT_DUST_FRAGMENT_SHADER,
+  AMBIENT_DUST_VERTEX_SHADER,
+  AMBIENT_NEBULA_FRAGMENT_SHADER,
+  AMBIENT_NEBULA_VERTEX_SHADER,
+  AMBIENT_NEBULA_MAX,
+  DEFAULT_AMBIENT_VOID,
+  buildAmbientDust,
+  buildAmbientNebulae,
+  packNebulaInstances,
+  type AmbientNebula,
+} from './ambient';
 import { computeParticipationAndEntropy } from '../simulation/weights';
 
 const LENS_INDEX: Record<LensMode, number> = {
@@ -123,6 +137,8 @@ export class WebGL2RendererBackend implements IRendererBackend {
   private progBloomKaris: WebGLProgram | null = null;
   private progBloomDown: WebGLProgram | null = null;
   private progBloomUp: WebGLProgram | null = null;
+  private progDust: WebGLProgram | null = null;
+  private progNebula: WebGLProgram | null = null;
 
   private uEdge: UniformMap = {};
   private uPts: UniformMap = {};
@@ -135,6 +151,8 @@ export class WebGL2RendererBackend implements IRendererBackend {
   private uBloomKaris: UniformMap = {};
   private uBloomDown: UniformMap = {};
   private uBloomUp: UniformMap = {};
+  private uDust: UniformMap = {};
+  private uNebula: UniformMap = {};
 
   private vaoEdge: WebGLVertexArrayObject | null = null;
   private vaoEdgeMacro: WebGLVertexArrayObject | null = null;
@@ -145,6 +163,22 @@ export class WebGL2RendererBackend implements IRendererBackend {
   private vaoTone: WebGLVertexArrayObject | null = null;
   private vaoRing: WebGLVertexArrayObject | null = null;
   private vaoBloom: WebGLVertexArrayObject | null = null;
+  private vaoDust: WebGLVertexArrayObject | null = null;
+  private vaoNebula: WebGLVertexArrayObject | null = null;
+  private bufDustPos: WebGLBuffer | null = null;
+  private bufDustPhase: WebGLBuffer | null = null;
+  private bufNebulaCorner: WebGLBuffer | null = null;
+  private bufNebulaCenter: WebGLBuffer | null = null;
+  private bufNebulaColor: WebGLBuffer | null = null;
+  private bufNebulaRadius: WebGLBuffer | null = null;
+  private dustCount = 0;
+  private nebulaCount = 0;
+  private readonly nebulaScratch: AmbientNebula[] = [];
+  private readonly nebulaCenterArr = new Float32Array(AMBIENT_NEBULA_MAX * 3);
+  private readonly nebulaColorArr = new Float32Array(AMBIENT_NEBULA_MAX * 3);
+  private readonly nebulaRadiusArr = new Float32Array(AMBIENT_NEBULA_MAX);
+  private readonly camRightScratch = new Float32Array(3);
+  private readonly camUpScratch = new Float32Array(3);
 
   private hdrSupported = false;
   private hdrReady = false;
@@ -330,7 +364,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
     this.edgeMetaArr = new Float32Array(E * 4);
     this.edgeStateArr = new Float32Array(E * 4);
     this.edgeLensArr = new Float32Array(E * 4);
-    this.edgeFiberArr = new Float32Array(E * 2);
+    this.edgeFiberArr = new Float32Array(E * 3);
     this.edgeLeafFlags = new Uint8Array(E);
     this.nodeDegrees = new Uint32Array(N);
     this.ensureAnalyticAttributes(dataset);
@@ -338,6 +372,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
     this.fillPermutedEdgeAttribs(dataset);
     this.lastPositionsRevision = -1;
     this.lastCamTier = -1;
+    this.uploadAmbientDust(this.layoutRadius);
 
     this.bindEdgeVao(gl, this.vaoEdge, this.bufEdgeT, EDGE_BEZIER_VERTS);
     this.bindEdgeVao(gl, this.vaoEdgeMacro, this.bufEdgeTMacro, EDGE_BEZIER_VERTS_MACRO);
@@ -592,7 +627,96 @@ export class WebGL2RendererBackend implements IRendererBackend {
   }
 
   public setLayoutRadius(radius: number): void {
-    if (Number.isFinite(radius) && radius > 0) this.layoutRadius = radius;
+    if (Number.isFinite(radius) && radius > 0) {
+      this.layoutRadius = radius;
+      if (this.dustCount > 0) this.uploadAmbientDust(radius);
+    }
+  }
+
+  private uploadAmbientDust(layoutRadius: number): void {
+    const gl = this.gl;
+    if (!gl || !this.vaoDust || !this.bufDustPos || !this.bufDustPhase) return;
+    const dust = buildAmbientDust(undefined, layoutRadius);
+    this.dustCount = dust.count;
+    gl.bindVertexArray(this.vaoDust);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufDustPos);
+    gl.bufferData(gl.ARRAY_BUFFER, dust.positions, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufDustPhase);
+    gl.bufferData(gl.ARRAY_BUFFER, dust.phases, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+  }
+
+  private drawAmbientPass(
+    gl: WebGL2RenderingContext,
+    ds: GraphDataset,
+    camDist: number,
+    ambientAmt: number,
+    timeSec: number,
+    _linearOutput: number,
+  ): number {
+    let calls = 0;
+    const opacity = Math.max(0, Math.min(1, ambientAmt));
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+
+    if (this.progNebula && this.vaoNebula && this.nebulaCount >= 0) {
+      if (this.nebulaScratch.length < AMBIENT_NEBULA_MAX) {
+        for (let i = this.nebulaScratch.length; i < AMBIENT_NEBULA_MAX; i++) {
+          this.nebulaScratch.push({ x: 0, y: 0, z: 0, r: 0, g: 0, b: 0, radius: 1 });
+        }
+      }
+      this.nebulaCount = buildAmbientNebulae(ds, this.nebulaScratch);
+      if (this.nebulaCount > 0) {
+        packNebulaInstances(
+          this.nebulaScratch,
+          this.nebulaCount,
+          this.nebulaCenterArr,
+          this.nebulaColorArr,
+          this.nebulaRadiusArr,
+        );
+        const m = this.viewMat;
+        this.camRightScratch[0] = m[0]!;
+        this.camRightScratch[1] = m[4]!;
+        this.camRightScratch[2] = m[8]!;
+        this.camUpScratch[0] = m[1]!;
+        this.camUpScratch[1] = m[5]!;
+        this.camUpScratch[2] = m[9]!;
+        gl.useProgram(this.progNebula);
+        gl.uniformMatrix4fv(this.uNebula.uViewProj!, false, this.viewProjMat);
+        gl.uniform3fv(this.uNebula.uCamRight!, this.camRightScratch);
+        gl.uniform3fv(this.uNebula.uCamUp!, this.camUpScratch);
+        gl.uniform1f(this.uNebula.uOpacity!, opacity * 0.12);
+        gl.uniform1f(this.uNebula.uCamDist!, camDist);
+        gl.uniform1f(this.uNebula.uLayoutRadius!, this.layoutRadius);
+        gl.bindVertexArray(this.vaoNebula);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.bufNebulaCenter);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.nebulaCenterArr.subarray(0, this.nebulaCount * 3));
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.bufNebulaColor);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.nebulaColorArr.subarray(0, this.nebulaCount * 3));
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.bufNebulaRadius);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.nebulaRadiusArr.subarray(0, this.nebulaCount));
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.nebulaCount);
+        calls++;
+      }
+    }
+
+    if (this.progDust && this.vaoDust && this.dustCount > 0) {
+      gl.useProgram(this.progDust);
+      gl.uniformMatrix4fv(this.uDust.uViewProj!, false, this.viewProjMat);
+      gl.uniform1f(this.uDust.uTime!, timeSec);
+      gl.uniform1f(this.uDust.uPixelScale!, Math.max(1, this.pixelHeight / 800));
+      gl.uniform1f(this.uDust.uOpacity!, opacity);
+      gl.bindVertexArray(this.vaoDust);
+      gl.drawArrays(gl.POINTS, 0, this.dustCount);
+      calls++;
+    }
+    return calls;
   }
 
   public resize(widthCss: number, heightCss: number, dpr: number): void {
@@ -912,6 +1036,11 @@ export class WebGL2RendererBackend implements IRendererBackend {
       useHdrPass &&
       (phase3c.uBloom > 1e-5) &&
       this.bloomReady;
+
+    const ambientAmt = Math.max(0, theme.ambientVoid ?? DEFAULT_AMBIENT_VOID);
+    if (ambientAmt > 1e-4) {
+      drawCalls += this.drawAmbientPass(gl, ds, camDist, ambientAmt, timeSec, linearOutput);
+    }
 
     // 0. Anillos holográficos Macro (antes de las fibras, aditivo, sin depth write)
     if (
@@ -1253,6 +1382,12 @@ export class WebGL2RendererBackend implements IRendererBackend {
         this.bufEdgeState,
         this.bufEdgeLens,
         this.bufEdgeFiber,
+        this.bufDustPos,
+        this.bufDustPhase,
+        this.bufNebulaCorner,
+        this.bufNebulaCenter,
+        this.bufNebulaColor,
+        this.bufNebulaRadius,
         this.bufPtsPos,
         this.bufPtsMeta,
         this.bufPtsState,
@@ -1285,10 +1420,14 @@ export class WebGL2RendererBackend implements IRendererBackend {
       if (this.progBloomKaris) gl.deleteProgram(this.progBloomKaris);
       if (this.progBloomDown) gl.deleteProgram(this.progBloomDown);
       if (this.progBloomUp) gl.deleteProgram(this.progBloomUp);
+      if (this.progDust) gl.deleteProgram(this.progDust);
+      if (this.progNebula) gl.deleteProgram(this.progNebula);
       if (this.bufRing) gl.deleteBuffer(this.bufRing);
       if (this.vaoRing) gl.deleteVertexArray(this.vaoRing);
       if (this.vaoTone) gl.deleteVertexArray(this.vaoTone);
       if (this.vaoBloom) gl.deleteVertexArray(this.vaoBloom);
+      if (this.vaoDust) gl.deleteVertexArray(this.vaoDust);
+      if (this.vaoNebula) gl.deleteVertexArray(this.vaoNebula);
       if (this.hdrFbo) gl.deleteFramebuffer(this.hdrFbo);
       if (this.hdrTex) gl.deleteTexture(this.hdrTex);
       if (this.hdrDepth) gl.deleteRenderbuffer(this.hdrDepth);
@@ -1576,9 +1715,10 @@ export class WebGL2RendererBackend implements IRendererBackend {
       this.edgeLensArr[e4 + 2] = b.nodeInfoDensity[s] ?? 0.35;
       this.edgeLensArr[e4 + 3] = b.nodeInfoDensity[t] ?? 0.35;
 
-      const f2 = i * 2;
-      this.edgeFiberArr[f2] = b.edgeBundleDensity?.[e] ?? 1;
-      this.edgeFiberArr[f2 + 1] = b.edgeFiberClass?.[e] ?? ((b.nodeClusterIds[s] ?? 0) !== (b.nodeClusterIds[t] ?? 0) ? 1 : 0);
+      const f3 = i * 3;
+      this.edgeFiberArr[f3] = b.edgeBundleDensity?.[e] ?? 1;
+      this.edgeFiberArr[f3 + 1] = b.edgeFiberClass?.[e] ?? ((b.nodeClusterIds[s] ?? 0) !== (b.nodeClusterIds[t] ?? 0) ? 1 : 0);
+      this.edgeFiberArr[f3 + 2] = b.edgeHopPacked?.[e] ?? 0;
 
       this.edgePcArr[e3] = cp[src3]!;
       this.edgePcArr[e3 + 1] = cp[src3 + 1]!;
@@ -1680,7 +1820,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgeFiber);
     gl.bufferData(gl.ARRAY_BUFFER, this.edgeFiberArr, gl.DYNAMIC_DRAW);
     gl.enableVertexAttribArray(8);
-    gl.vertexAttribPointer(8, 2, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribPointer(8, 3, gl.FLOAT, false, 0, 0);
     gl.vertexAttribDivisor(8, 1);
   }
 
@@ -1721,6 +1861,10 @@ export class WebGL2RendererBackend implements IRendererBackend {
       b.edgeBundleDensity,
       b.edgeFiberClass,
     );
+    if (!b.nodeHopDist || b.nodeHopDist.length !== N) b.nodeHopDist = new Uint8Array(N);
+    if (!b.edgeHopPacked || b.edgeHopPacked.length !== E) b.edgeHopPacked = new Float32Array(E);
+    computeHubHopDistances(N, csr, b.nodeFlags, this.nodeDegrees, b.nodeHopDist);
+    fillEdgeHopAttribs(E, b.edgeSources, b.edgeTargets, b.nodeHopDist, b.edgeHopPacked);
   }
 
   private displayClusterId(buffers: GraphSimulationBuffers, nodeIndex: number): number {
@@ -1755,6 +1899,8 @@ export class WebGL2RendererBackend implements IRendererBackend {
     this.progBloomKaris = this.createProgram(gl, TONEMAP_VERTEX_SHADER, BLOOM_KARIS_FRAGMENT_SHADER, 'BloomKaris');
     this.progBloomDown = this.createProgram(gl, TONEMAP_VERTEX_SHADER, BLOOM_KAWASE_DOWN_FRAGMENT_SHADER, 'BloomDown');
     this.progBloomUp = this.createProgram(gl, TONEMAP_VERTEX_SHADER, BLOOM_KAWASE_UP_FRAGMENT_SHADER, 'BloomUp');
+    this.progDust = this.createProgram(gl, AMBIENT_DUST_VERTEX_SHADER, AMBIENT_DUST_FRAGMENT_SHADER, 'AmbientDust');
+    this.progNebula = this.createProgram(gl, AMBIENT_NEBULA_VERTEX_SHADER, AMBIENT_NEBULA_FRAGMENT_SHADER, 'AmbientNebula');
 
     const extFloat = gl.getExtension('EXT_color_buffer_float');
     const extHalf = gl.getExtension('EXT_color_buffer_half_float');
@@ -1801,6 +1947,8 @@ export class WebGL2RendererBackend implements IRendererBackend {
     this.uBloomKaris = this.lookupUniforms(gl, this.progBloomKaris, ['uHdrTex', 'uTexel', 'uBloomThreshold']);
     this.uBloomDown = this.lookupUniforms(gl, this.progBloomDown, ['uSrcTex', 'uTexel']);
     this.uBloomUp = this.lookupUniforms(gl, this.progBloomUp, ['uSrcTex', 'uPrevTex', 'uTexel', 'uRadius']);
+    this.uDust = this.lookupUniforms(gl, this.progDust, ['uViewProj', 'uTime', 'uPixelScale', 'uOpacity']);
+    this.uNebula = this.lookupUniforms(gl, this.progNebula, ['uViewProj', 'uCamRight', 'uCamUp', 'uOpacity', 'uCamDist', 'uLayoutRadius']);
 
     this.matcapTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.matcapTex);
@@ -1826,6 +1974,38 @@ export class WebGL2RendererBackend implements IRendererBackend {
     this.bufEdgeState = gl.createBuffer();
     this.bufEdgeLens = gl.createBuffer();
     this.bufEdgeFiber = gl.createBuffer();
+
+    this.vaoDust = gl.createVertexArray();
+    this.bufDustPos = gl.createBuffer();
+    this.bufDustPhase = gl.createBuffer();
+    this.vaoNebula = gl.createVertexArray();
+    this.bufNebulaCorner = gl.createBuffer();
+    this.bufNebulaCenter = gl.createBuffer();
+    this.bufNebulaColor = gl.createBuffer();
+    this.bufNebulaRadius = gl.createBuffer();
+    gl.bindVertexArray(this.vaoNebula);
+    const nebulaCorners = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufNebulaCorner);
+    gl.bufferData(gl.ARRAY_BUFFER, nebulaCorners, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufNebulaCenter);
+    gl.bufferData(gl.ARRAY_BUFFER, this.nebulaCenterArr, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(1, 1);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufNebulaColor);
+    gl.bufferData(gl.ARRAY_BUFFER, this.nebulaColorArr, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(2, 1);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufNebulaRadius);
+    gl.bufferData(gl.ARRAY_BUFFER, this.nebulaRadiusArr, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(3, 1);
+    gl.bindVertexArray(null);
 
     this.vaoPts = gl.createVertexArray();
     this.bufPtsPos = gl.createBuffer();

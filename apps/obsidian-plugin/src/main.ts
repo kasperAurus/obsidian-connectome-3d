@@ -30,6 +30,7 @@ export interface ConnectomePluginSettings {
   holoRings: number;
   depthAttenuation: number;
   bloom: number;
+  ambientVoid: number;
   bloomThreshold: number;
   toneMapper: ToneMapperId;
   galaxiaEstelar: boolean;
@@ -76,6 +77,7 @@ export const DEFAULT_CONNECTOME_SETTINGS: ConnectomePluginSettings = {
   holoRings: 0.50,
   depthAttenuation: 0.45,
   bloom: 0.40,
+  ambientVoid: 0.38,
   bloomThreshold: 0.85,
   toneMapper: 'peak',
   galaxiaEstelar: false,

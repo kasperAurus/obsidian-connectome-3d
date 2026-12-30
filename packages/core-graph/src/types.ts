@@ -177,6 +177,10 @@ export interface GraphSimulationBuffers {
   edgeBundleDensity: Float32Array;
   /** 0 = fibra U intra-cluster; 1 = autopista comisural inter-cluster. */
   edgeFiberClass: Float32Array;
+  /** Distancia de hop BFS desde hubs (0 = hub, 255 = no alcanzado). */
+  nodeHopDist?: Uint8Array;
+  /** Hop empaquetado por arista: `hopSrc + hopDst * 0.1`. */
+  edgeHopPacked?: Float32Array;
   edgeControlPoints: Float32Array;
   /** Segundo punto de control cúbico (`E * 3`). Ausente ⇒ render cuadrático clásico. */
   edgeControlPoints2?: Float32Array;
@@ -296,6 +300,8 @@ export interface GraphThemeConfig {
   depthAttenuation?: number;
   /** Bloom selectivo HDR (0 = ruta exacta de Fase 3B). */
   bloom?: number;
+  /** Vacío vivo: polvo + nebulosas (0 = apagado). */
+  ambientVoid?: number;
   /** Umbral de luma para el bright-pass del bloom. */
   bloomThreshold?: number;
 }
@@ -537,6 +543,7 @@ export const DEFAULT_THEME_CONFIG: GraphThemeConfig = {
   depthAttenuation: 0.45,
   bloom: 0.40,
   bloomThreshold: 0.85,
+  ambientVoid: 0.38,
   defaultClusterPalette: [
     '#D91E36',
     '#1D56E8',

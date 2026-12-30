@@ -146,7 +146,7 @@ layout(location = 4) in vec4 aMeta;   // x=weight, y=srcCluster, z=dstCluster, w
 layout(location = 5) in vec4 aState;  // x=focus(-1=cull,0=dim,1=norm,2=focus,3=path), y=dirMode, z=srcRec, w=dstRec
 layout(location = 6) in vec4 aLens;   // x=srcBridge, y=dstBridge, z=srcDens, w=dstDens
 layout(location = 7) in vec3 aPc2;
-layout(location = 8) in vec2 aFiber; // x=bundleDensity n^-0.6, y=fiberClass (0=U, 1=comisural)
+layout(location = 8) in vec3 aFiber; // x=bundleDensity n^-0.6, y=fiberClass, z=hopSrc+hopDst*0.1
 
 uniform mat4 uViewProj;
 uniform vec3 uCamPos;
@@ -199,6 +199,8 @@ out float vSeed;
 out float vBridge;
 out float vLeaf;
 out float vFoc;
+out float vHop;
+out float vHopDir;
 
 ${LENS_GLSL_FN}
 
@@ -231,6 +233,8 @@ void cullRibbon() {
   vBridge = 0.0;
   vLeaf = 0.0;
   vFoc = 0.0;
+  vHop = 0.0;
+  vHopDir = 1.0;
 }
 
 vec3 softClampOffset(vec3 v, float knee, float limit) {
@@ -576,6 +580,10 @@ void main() {
   vBridge = max(aLens.x, aLens.y) > 0.35 ? 1.0 : 0.0;
   vLeaf = isLeafEdge ? 1.0 : 0.0;
   vFoc = foc;
+  float hopS = floor(aFiber.z + 0.001);
+  float hopD = floor((aFiber.z - hopS) * 10.0 + 0.5);
+  vHop = min(hopS, hopD);
+  vHopDir = hopS <= hopD ? 1.0 : -1.0;
 }
 `;
 
@@ -597,6 +605,8 @@ in float vSeed;
 in float vBridge;
 in float vLeaf;
 in float vFoc;
+in float vHop;
+in float vHopDir;
 
 uniform float uTime;
 uniform float uSynapticPulse;
@@ -644,6 +654,11 @@ void main() {
   float shade = length(vColor) / max(1e-4, length(labRgb));
   vec3 baseLin = uLinearOutput > 0.5 ? labRgb * shade : vColor;
   vec3 col = baseLin * (0.90 + 0.34 * spineGlow * smoothstep(0.25, 1.0, vTrunk));
+  if (vFoc < 0.5) {
+    float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    col = mix(vec3(luma), col, 0.28) * 0.62;
+    alpha *= 0.72;
+  }
   if (vTrunk > 0.72 && vBridge > 0.5) {
     float film = 0.5 + 0.5 * sin(vT * 18.0 + vSeed * 6.2831853);
     vec3 irid = vec3(0.92 + 0.08 * film, 0.96, 1.04 - 0.08 * film);
@@ -664,7 +679,8 @@ void main() {
     col += sparkCol * spark * (abs(vPulseDir) > 1.5 ? 1.45 : 0.95) * (0.5 + 0.5 * spineGlow);
     alpha = min(1.0, alpha + spark * 0.58 * edgeMask);
   } else if (uSynapticPulse > 0.0001 && vIsFuture < 0.5 && vFoc >= 0.5) {
-    float head = fract(uTime * uSynapticPulseSpeed * 0.6 + vSeed);
+    float wave = fract(uTime * uSynapticPulseSpeed * 0.6 - vHop * 0.14);
+    float head = vHopDir > 0.0 ? wave : (1.0 - wave);
     float spark = exp(-(vT - head) * (vT - head) * 140.0);
     float amp = uSynapticPulse * (vLeaf > 0.5 ? 0.18 : 0.35 + 0.45 * vTrunk);
     amp *= mix(1.0, 0.55, smoothstep(190.0, 420.0, uCamDist));
@@ -973,6 +989,11 @@ void main() {
   outCol = mix(outCol, outCol * filmCol * 1.10, filmAmt * (uSphereStyle == 5 ? 0.35 : 1.0));
   outCol *= mix(0.45, 1.0, vFog);
   outCol = applyDepthAtten(outCol, vDepthT);
+  if (vFocus < 0.5) {
+    float lumaBg = dot(outCol, vec3(0.2126, 0.7152, 0.0722));
+    outCol = mix(vec3(lumaBg), outCol, 0.26) * 0.70;
+    outAlpha *= 0.78;
+  }
   if (isPinned) {
     float pinRing = smoothstep(0.70, 0.84, r) * (1.0 - smoothstep(0.88, 0.99, r));
     outCol = mix(outCol, vec3(1.0, 0.84, 0.28) * 1.4, pinRing);
@@ -1203,6 +1224,11 @@ void main() {
 
   outCol *= mix(0.45, 1.0, vFog);
   outCol = applyDepthAtten(outCol, vDepthT);
+  if (vFocus < 0.5) {
+    float lumaBg = dot(outCol, vec3(0.2126, 0.7152, 0.0722));
+    outCol = mix(vec3(lumaBg), outCol, 0.26) * 0.70;
+    outAlpha *= 0.78;
+  }
   if (isPinned) {
     float pinRing = smoothstep(0.76, 0.88, r) * (1.0 - smoothstep(0.92, 1.0, r));
     outCol = mix(outCol, vec3(1.0, 0.84, 0.28) * 1.4, pinRing);
@@ -1479,10 +1505,15 @@ void main() {
     : peakToneMap(hdr, uHdrGain, uCoreSoften, uNoPastel);
 
   vec3 srgb = linearToSrgb(mapped);
+  vec2 ndc = vUv * 2.0 - 1.0;
+  float radial = length(ndc);
+  float vignette = 1.0 - 0.08 * smoothstep(0.42, 1.18, radial);
+  srgb *= vignette;
   float n1 = ign(gl_FragCoord.xy);
   float n2 = ign(gl_FragCoord.xy + vec2(19.19, 47.47));
   float dither = (n1 + n2 - 1.0) * (0.5 / 255.0);
-  srgb = clamp(srgb + vec3(dither), 0.0, 1.0);
+  float grain = (ign(gl_FragCoord.xy + vec2(7.13, 3.71)) - 0.5) * (1.6 / 255.0);
+  srgb = clamp(srgb + vec3(dither + grain), 0.0, 1.0);
   fragColor = vec4(srgb, 1.0);
 }
 `;
