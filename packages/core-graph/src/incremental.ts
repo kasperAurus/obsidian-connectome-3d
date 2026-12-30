@@ -19,6 +19,8 @@ export interface PackableDataset {
     nodeMasses: Float32Array;
     nodeRecency: Float32Array;
     nodeBridgeScore: Float32Array;
+    nodeParticipationPi?: Float32Array;
+    nodeMixEntropy?: Float32Array;
     nodeInfoDensity: Float32Array;
     nodeFocusState: Float32Array;
     nodeTemperatures: Float32Array;
@@ -83,6 +85,8 @@ export function packNewNodesAtEnd(dataset: PackableDataset, previousIds: Readonl
     b.nodeMasses = permuteF32(b.nodeMasses, order, 1);
     b.nodeRecency = permuteF32(b.nodeRecency, order, 1);
     b.nodeBridgeScore = permuteF32(b.nodeBridgeScore, order, 1);
+    if (b.nodeParticipationPi) b.nodeParticipationPi = permuteF32(b.nodeParticipationPi, order, 1);
+    if (b.nodeMixEntropy) b.nodeMixEntropy = permuteF32(b.nodeMixEntropy, order, 1);
     b.nodeInfoDensity = permuteF32(b.nodeInfoDensity, order, 1);
     b.nodeFocusState = permuteF32(b.nodeFocusState, order, 1);
     b.nodeTemperatures = permuteF32(b.nodeTemperatures, order, 1);

@@ -15,8 +15,12 @@ import { buildMatCapAtlasCanvas } from './matcap';
 import {
   EDGE_BEZIER_VERTS,
   EDGE_BEZIER_VERTS_MACRO,
+  EDGE_BEZIER_VERTS_LONG,
   BLOOM_BLUR_FRAGMENT_SHADER,
   BLOOM_BRIGHT_FRAGMENT_SHADER,
+  BLOOM_KARIS_FRAGMENT_SHADER,
+  BLOOM_KAWASE_DOWN_FRAGMENT_SHADER,
+  BLOOM_KAWASE_UP_FRAGMENT_SHADER,
   EDGE_FRAGMENT_SHADER,
   EDGE_VERTEX_SHADER,
   HUB_FRAGMENT_SHADER,
@@ -57,15 +61,18 @@ import {
 } from '../visual/holo-rings';
 import { ensureDatasetCsr } from '../interaction/pathfinder';
 import {
+  computeBundleDensityFactors,
   computeEdgeDrawOrder,
   copyEdgeP0P1,
   extractFrustumPlanes,
   fillDegreesForPriority,
+  geometricLodSegments,
   isLeafEdge,
   LEAF_EDGE_META_BIT,
   MACRO_CAM_DIST,
   visiblePriorityPrefix,
 } from './edge-priority';
+import { computeParticipationAndEntropy } from '../simulation/weights';
 
 const LENS_INDEX: Record<LensMode, number> = {
   topics: 0,
@@ -113,6 +120,9 @@ export class WebGL2RendererBackend implements IRendererBackend {
   private progRing: WebGLProgram | null = null;
   private progBloomBright: WebGLProgram | null = null;
   private progBloomBlur: WebGLProgram | null = null;
+  private progBloomKaris: WebGLProgram | null = null;
+  private progBloomDown: WebGLProgram | null = null;
+  private progBloomUp: WebGLProgram | null = null;
 
   private uEdge: UniformMap = {};
   private uPts: UniformMap = {};
@@ -122,9 +132,13 @@ export class WebGL2RendererBackend implements IRendererBackend {
   private uRing: UniformMap = {};
   private uBloomBright: UniformMap = {};
   private uBloomBlur: UniformMap = {};
+  private uBloomKaris: UniformMap = {};
+  private uBloomDown: UniformMap = {};
+  private uBloomUp: UniformMap = {};
 
   private vaoEdge: WebGLVertexArrayObject | null = null;
   private vaoEdgeMacro: WebGLVertexArrayObject | null = null;
+  private vaoEdgeLong: WebGLVertexArrayObject | null = null;
   private vaoPts: WebGLVertexArrayObject | null = null;
   private vaoHub: WebGLVertexArrayObject | null = null;
   private vaoWire: WebGLVertexArrayObject | null = null;
@@ -146,9 +160,16 @@ export class WebGL2RendererBackend implements IRendererBackend {
   private bloomFboB: WebGLFramebuffer | null = null;
   private bloomTexA: WebGLTexture | null = null;
   private bloomTexB: WebGLTexture | null = null;
+  private bloomMipFbo: [WebGLFramebuffer | null, WebGLFramebuffer | null, WebGLFramebuffer | null, WebGLFramebuffer | null] = [null, null, null, null];
+  private bloomMipTex: [WebGLTexture | null, WebGLTexture | null, WebGLTexture | null, WebGLTexture | null] = [null, null, null, null];
+  private bloomUpFbo: [WebGLFramebuffer | null, WebGLFramebuffer | null, WebGLFramebuffer | null] = [null, null, null];
+  private bloomUpTex: [WebGLTexture | null, WebGLTexture | null, WebGLTexture | null] = [null, null, null];
+  private bloomMipW: number[] = [0, 0, 0, 0];
+  private bloomMipH: number[] = [0, 0, 0, 0];
 
   private bufEdgeT: WebGLBuffer | null = null;
   private bufEdgeTMacro: WebGLBuffer | null = null;
+  private bufEdgeTLong: WebGLBuffer | null = null;
   private bufEdgeP0: WebGLBuffer | null = null;
   private bufEdgeP1: WebGLBuffer | null = null;
   private bufEdgePc: WebGLBuffer | null = null;
@@ -156,15 +177,18 @@ export class WebGL2RendererBackend implements IRendererBackend {
   private bufEdgeMeta: WebGLBuffer | null = null;
   private bufEdgeState: WebGLBuffer | null = null;
   private bufEdgeLens: WebGLBuffer | null = null;
+  private bufEdgeFiber: WebGLBuffer | null = null;
 
   private bufPtsPos: WebGLBuffer | null = null;
   private bufPtsMeta: WebGLBuffer | null = null;
   private bufPtsState: WebGLBuffer | null = null;
+  private bufPtsPi: WebGLBuffer | null = null;
 
   private bufHubCorner: WebGLBuffer | null = null;
   private bufHubPos: WebGLBuffer | null = null;
   private bufHubMeta: WebGLBuffer | null = null;
   private bufHubState: WebGLBuffer | null = null;
+  private bufHubPi: WebGLBuffer | null = null;
 
   private bufWire: WebGLBuffer | null = null;
   private wireVertCount = 0;
@@ -186,6 +210,10 @@ export class WebGL2RendererBackend implements IRendererBackend {
   private edgeMetaArr: Float32Array = new Float32Array(0);
   private edgeStateArr: Float32Array = new Float32Array(0);
   private edgeLensArr: Float32Array = new Float32Array(0);
+  private edgeFiberArr: Float32Array = new Float32Array(0);
+  private ptsPiArr: Float32Array = new Float32Array(0);
+  private hubPiArr: Float32Array = new Float32Array(0);
+  private hubSortedPiArr: Float32Array = new Float32Array(0);
   private edgeDrawOrder: Uint32Array = new Uint32Array(0);
   private edgeLeafFlags: Uint8Array = new Uint8Array(0);
   private nodeDegrees: Uint32Array = new Uint32Array(0);
@@ -302,8 +330,10 @@ export class WebGL2RendererBackend implements IRendererBackend {
     this.edgeMetaArr = new Float32Array(E * 4);
     this.edgeStateArr = new Float32Array(E * 4);
     this.edgeLensArr = new Float32Array(E * 4);
+    this.edgeFiberArr = new Float32Array(E * 2);
     this.edgeLeafFlags = new Uint8Array(E);
     this.nodeDegrees = new Uint32Array(N);
+    this.ensureAnalyticAttributes(dataset);
     this.rebuildEdgeDrawOrder(dataset);
     this.fillPermutedEdgeAttribs(dataset);
     this.lastPositionsRevision = -1;
@@ -311,10 +341,12 @@ export class WebGL2RendererBackend implements IRendererBackend {
 
     this.bindEdgeVao(gl, this.vaoEdge, this.bufEdgeT, EDGE_BEZIER_VERTS);
     this.bindEdgeVao(gl, this.vaoEdgeMacro, this.bufEdgeTMacro, EDGE_BEZIER_VERTS_MACRO);
+    this.bindEdgeVao(gl, this.vaoEdgeLong, this.bufEdgeTLong, EDGE_BEZIER_VERTS_LONG);
 
     // VAO Nodos bulk (gl.POINTS)
     this.ptsMetaArr = new Float32Array(N * 4);
     this.ptsStateArr = new Float32Array(N * 4);
+    this.ptsPiArr = new Float32Array(N);
     for (let i = 0; i < N; i++) {
       const i4 = i * 4;
       this.ptsMetaArr[i4] = b.nodeRadii[i]!;
@@ -326,6 +358,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       this.ptsStateArr[i4 + 1] = b.nodeRecency[i] ?? 0.5;
       this.ptsStateArr[i4 + 2] = b.nodeBridgeScore[i] ?? 0;
       this.ptsStateArr[i4 + 3] = b.nodeInfoDensity[i] ?? 0.35;
+      this.ptsPiArr[i] = b.nodeParticipationPi?.[i] ?? 0;
     }
 
     gl.bindVertexArray(this.vaoPts);
@@ -344,13 +377,20 @@ export class WebGL2RendererBackend implements IRendererBackend {
     gl.enableVertexAttribArray(2);
     gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 0, 0);
 
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufPtsPi);
+    gl.bufferData(gl.ARRAY_BUFFER, this.ptsPiArr, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 0, 0);
+
     // VAO Hubs instanciados (Quads con depthWrite)
     this.hubPosArr = new Float32Array(H * 3);
     this.hubMetaArr = new Float32Array(H * 4);
     this.hubStateArr = new Float32Array(H * 4);
+    this.hubPiArr = new Float32Array(H);
     this.hubSortedPosArr = new Float32Array(H * 3);
     this.hubSortedMetaArr = new Float32Array(H * 4);
     this.hubSortedStateArr = new Float32Array(H * 4);
+    this.hubSortedPiArr = new Float32Array(H);
     this.hubSortDepth = new Float32Array(H);
     this.hubSortOrder = new Int32Array(H);
     for (let h = 0; h < H; h++) this.hubSortOrder[h] = h;
@@ -366,6 +406,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       this.hubStateArr[h4 + 1] = b.nodeRecency[idx] ?? 0.5;
       this.hubStateArr[h4 + 2] = b.nodeBridgeScore[idx] ?? 0;
       this.hubStateArr[h4 + 3] = b.nodeInfoDensity[idx] ?? 0.35;
+      this.hubPiArr[h] = b.nodeParticipationPi?.[idx] ?? 0;
     }
 
     gl.bindVertexArray(this.vaoHub);
@@ -392,6 +433,12 @@ export class WebGL2RendererBackend implements IRendererBackend {
     gl.enableVertexAttribArray(3);
     gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 0, 0);
     gl.vertexAttribDivisor(3, 1);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufHubPi);
+    gl.bufferData(gl.ARRAY_BUFFER, this.hubPiArr, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(4);
+    gl.vertexAttribPointer(4, 1, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(4, 1);
 
     gl.bindVertexArray(null);
     this.clusterMeanDist = computeMeanNodeCentroidDistance(
@@ -487,6 +534,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       this.ptsStateArr[i4 + 1] = buffers.nodeRecency[i]!;
       this.ptsStateArr[i4 + 2] = buffers.nodeBridgeScore[i]!;
       this.ptsStateArr[i4 + 3] = buffers.nodeInfoDensity[i]!;
+      this.ptsPiArr[i] = buffers.nodeParticipationPi?.[i] ?? 0;
     }
 
     for (let i = 0; i < E; i++) {
@@ -516,12 +564,15 @@ export class WebGL2RendererBackend implements IRendererBackend {
       this.hubStateArr[h4 + 1] = buffers.nodeRecency[idx]!;
       this.hubStateArr[h4 + 2] = buffers.nodeBridgeScore[idx]!;
       this.hubStateArr[h4 + 3] = buffers.nodeInfoDensity[idx]!;
+      this.hubPiArr[h] = buffers.nodeParticipationPi?.[idx] ?? 0;
     }
 
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bufPtsMeta);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.ptsMetaArr);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bufPtsState);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.ptsStateArr);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufPtsPi);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.ptsPiArr);
 
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgeMeta);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.edgeMetaArr);
@@ -535,6 +586,8 @@ export class WebGL2RendererBackend implements IRendererBackend {
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.hubMetaArr);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.bufHubState);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.hubStateArr);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.bufHubPi);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.hubPiArr);
     }
   }
 
@@ -609,6 +662,14 @@ export class WebGL2RendererBackend implements IRendererBackend {
     if (this.bloomFboB) gl.deleteFramebuffer(this.bloomFboB);
     if (this.bloomTexA) gl.deleteTexture(this.bloomTexA);
     if (this.bloomTexB) gl.deleteTexture(this.bloomTexB);
+    for (const fbo of this.bloomMipFbo) if (fbo) gl.deleteFramebuffer(fbo);
+    for (const tex of this.bloomMipTex) if (tex) gl.deleteTexture(tex);
+    this.bloomMipFbo = [null, null, null, null];
+    this.bloomMipTex = [null, null, null, null];
+    for (const fbo of this.bloomUpFbo) if (fbo) gl.deleteFramebuffer(fbo);
+    for (const tex of this.bloomUpTex) if (tex) gl.deleteTexture(tex);
+    this.bloomUpFbo = [null, null, null];
+    this.bloomUpTex = [null, null, null];
     this.bloomFboA = null;
     this.bloomFboB = null;
     this.bloomTexA = null;
@@ -618,49 +679,97 @@ export class WebGL2RendererBackend implements IRendererBackend {
     this.bloomHeight = 0;
   }
 
+  private createBloomTarget(
+    gl: WebGL2RenderingContext,
+    w: number,
+    h: number,
+  ): { tex: WebGLTexture; fbo: WebGLFramebuffer } | null {
+    const tex = gl.createTexture();
+    const fbo = gl.createFramebuffer();
+    if (!tex || !fbo) return null;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    if (!ok) {
+      gl.deleteTexture(tex);
+      gl.deleteFramebuffer(fbo);
+      return null;
+    }
+    return { tex, fbo };
+  }
+
   private ensureBloomTargets(w: number, h: number): void {
     const gl = this.gl;
     if (!gl || !this.hdrSupported || this.contextLost) {
       this.bloomReady = false;
       return;
     }
-    const qw = Math.max(1, Math.floor(w / 4));
-    const qh = Math.max(1, Math.floor(h / 4));
-    if (this.bloomReady && this.bloomWidth === qw && this.bloomHeight === qh) return;
+    const m0w = Math.max(1, Math.floor(w / 2));
+    const m0h = Math.max(1, Math.floor(h / 2));
+    if (this.bloomReady && this.bloomWidth === m0w && this.bloomHeight === m0h) return;
 
     this.destroyBloomTargets();
-    this.bloomFboA = gl.createFramebuffer();
-    this.bloomFboB = gl.createFramebuffer();
-    this.bloomTexA = gl.createTexture();
-    this.bloomTexB = gl.createTexture();
-
-    const setupTex = (tex: WebGLTexture | null): void => {
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, qw, qh, 0, gl.RGBA, gl.HALF_FLOAT, null);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    };
-    setupTex(this.bloomTexA);
-    setupTex(this.bloomTexB);
-
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomFboA);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.bloomTexA, 0);
-    const statusA = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomFboB);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.bloomTexB, 0);
-    const statusB = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.bindTexture(gl.TEXTURE_2D, null);
-
-    if (statusA === gl.FRAMEBUFFER_COMPLETE && statusB === gl.FRAMEBUFFER_COMPLETE) {
-      this.bloomReady = true;
-      this.bloomWidth = qw;
-      this.bloomHeight = qh;
-    } else {
-      this.destroyBloomTargets();
+    let mw = m0w;
+    let mh = m0h;
+    const mipSizes: Array<[number, number]> = [];
+    for (let i = 0; i < 4; i++) {
+      const target = this.createBloomTarget(gl, mw, mh);
+      if (!target) {
+        this.destroyBloomTargets();
+        return;
+      }
+      if (i === 0) {
+        this.bloomMipTex[0] = target.tex;
+        this.bloomMipFbo[0] = target.fbo;
+      } else if (i === 1) {
+        this.bloomMipTex[1] = target.tex;
+        this.bloomMipFbo[1] = target.fbo;
+      } else if (i === 2) {
+        this.bloomMipTex[2] = target.tex;
+        this.bloomMipFbo[2] = target.fbo;
+      } else {
+        this.bloomMipTex[3] = target.tex;
+        this.bloomMipFbo[3] = target.fbo;
+      }
+      this.bloomMipW[i] = mw;
+      this.bloomMipH[i] = mh;
+      mipSizes.push([mw, mh]);
+      mw = Math.max(1, Math.floor(mw / 2));
+      mh = Math.max(1, Math.floor(mh / 2));
     }
+    for (let i = 0; i < 3; i++) {
+      const size = mipSizes[i]!;
+      const target = this.createBloomTarget(gl, size[0], size[1]);
+      if (!target) {
+        this.destroyBloomTargets();
+        return;
+      }
+      if (i === 0) {
+        this.bloomUpTex[0] = target.tex;
+        this.bloomUpFbo[0] = target.fbo;
+      } else if (i === 1) {
+        this.bloomUpTex[1] = target.tex;
+        this.bloomUpFbo[1] = target.fbo;
+      } else {
+        this.bloomUpTex[2] = target.tex;
+        this.bloomUpFbo[2] = target.fbo;
+      }
+    }
+    this.bloomTexA = this.bloomUpTex[0];
+    this.bloomFboA = this.bloomUpFbo[0];
+    this.bloomTexB = this.bloomMipTex[0];
+    this.bloomFboB = this.bloomMipFbo[0];
+    this.bloomReady = true;
+    this.bloomWidth = m0w;
+    this.bloomHeight = m0h;
   }
 
   public renderFrame(
@@ -793,8 +902,25 @@ export class WebGL2RendererBackend implements IRendererBackend {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     let drawCalls = 0;
 
+    const focusSphereActive =
+      filters.focusMode === 'sphere' &&
+      filters.focusNodeIndex !== null &&
+      filters.focusNodeIndex >= 0 &&
+      filters.focusNodeIndex < ds.buffers.nodeCount &&
+      this.progWire !== null;
+    const bloomWillRun =
+      useHdrPass &&
+      (phase3c.uBloom > 1e-5) &&
+      this.bloomReady;
+
     // 0. Anillos holográficos Macro (antes de las fibras, aditivo, sin depth write)
-    if (phase3c.uHoloRings > 1e-5 && lodCamDist > 190 && this.progRing && this.vaoRing) {
+    if (
+      phase3c.uHoloRings > 1e-5 &&
+      lodCamDist > 190 &&
+      this.progRing &&
+      this.vaoRing &&
+      !(bloomWillRun && focusSphereActive)
+    ) {
       this.rebuildRingGeometry(ds, lodCamDist, phase3c.uHoloRings);
       if (this.ringVertCount > 0) {
         gl.disable(gl.DEPTH_TEST);
@@ -862,14 +988,22 @@ export class WebGL2RendererBackend implements IRendererBackend {
       gl.uniform1fv(this.uEdge.uClusterVisible!, this.clusterVisibleUniform);
 
       const macroLod = lodCamDist > MACRO_CAM_DIST;
-      gl.bindVertexArray(macroLod ? this.vaoEdgeMacro : this.vaoEdge);
-      gl.drawArraysInstanced(
-        gl.TRIANGLE_STRIP,
-        0,
-        macroLod ? EDGE_BEZIER_VERTS_MACRO : EDGE_BEZIER_VERTS,
-        edgeDrawCount,
-      );
-      drawCalls++;
+      const curv = theme.edgeCurvature;
+      const bund = theme.edgeBundling ?? 0.90;
+      const segs = geometricLodSegments(this.layoutRadius * 0.28, curv, bund, macroLod);
+      if (segs === 16) {
+        gl.bindVertexArray(this.vaoEdgeMacro);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, EDGE_BEZIER_VERTS_MACRO, edgeDrawCount);
+        drawCalls++;
+      } else if (segs === 32) {
+        gl.bindVertexArray(this.vaoEdgeLong);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, EDGE_BEZIER_VERTS_LONG, edgeDrawCount);
+        drawCalls++;
+      } else {
+        gl.bindVertexArray(this.vaoEdge);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, EDGE_BEZIER_VERTS, edgeDrawCount);
+        drawCalls++;
+      }
     }
 
     // 2. Nodos bulk. En Agujero Negro: depth OFF + alpha no aditivo para ocluir hilos.
@@ -993,13 +1127,16 @@ export class WebGL2RendererBackend implements IRendererBackend {
       const useBloom =
         bloomAmt > 1e-5 &&
         this.bloomReady &&
-        this.progBloomBright !== null &&
-        this.progBloomBlur !== null &&
-        this.bloomTexA !== null &&
-        this.bloomTexB !== null;
+        ((this.progBloomKaris !== null &&
+          this.progBloomDown !== null &&
+          this.progBloomUp !== null &&
+          this.bloomUpTex[0] !== null) ||
+          (this.progBloomBright !== null &&
+            this.progBloomBlur !== null &&
+            this.bloomTexA !== null &&
+            this.bloomTexB !== null));
       if (useBloom) {
-        this.renderBloomPasses(gl, phase3c.uBloomThreshold);
-        drawCalls += 3;
+        drawCalls += this.renderBloomPasses(gl, phase3c.uBloomThreshold);
       }
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -1013,7 +1150,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       gl.bindTexture(gl.TEXTURE_2D, this.hdrTex);
       gl.uniform1i(this.uTone.uHdrTex!, 0);
       gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, useBloom ? this.bloomTexA : this.hdrTex);
+      gl.bindTexture(gl.TEXTURE_2D, useBloom ? (this.bloomUpTex[0] ?? this.bloomTexA ?? this.hdrTex) : this.hdrTex);
       gl.uniform1i(this.uTone.uBloomTex!, 1);
       const toneMapper = resolveToneMapper(theme.toneMapper);
       gl.uniform1f(this.uTone.uCoreSoften!, theme.hdrCoreSoften ?? 1.05);
@@ -1083,6 +1220,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       sState[dst4 + 1] = state[src4 + 1]!;
       sState[dst4 + 2] = state[src4 + 2]!;
       sState[dst4 + 3] = state[src4 + 3]!;
+      this.hubSortedPiArr[outIdx] = this.hubPiArr[src] ?? 0;
     }
 
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bufHubPos);
@@ -1091,6 +1229,8 @@ export class WebGL2RendererBackend implements IRendererBackend {
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, sMeta);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bufHubState);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, sState);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufHubPi);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.hubSortedPiArr);
   }
 
   public dispose(): void {
@@ -1104,6 +1244,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       const bufs = [
         this.bufEdgeT,
         this.bufEdgeTMacro,
+        this.bufEdgeTLong,
         this.bufEdgeP0,
         this.bufEdgeP1,
         this.bufEdgePc,
@@ -1111,13 +1252,16 @@ export class WebGL2RendererBackend implements IRendererBackend {
         this.bufEdgeMeta,
         this.bufEdgeState,
         this.bufEdgeLens,
+        this.bufEdgeFiber,
         this.bufPtsPos,
         this.bufPtsMeta,
         this.bufPtsState,
+        this.bufPtsPi,
         this.bufHubCorner,
         this.bufHubPos,
         this.bufHubMeta,
         this.bufHubState,
+        this.bufHubPi,
         this.bufWire,
       ];
       for (const b of bufs) {
@@ -1125,6 +1269,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       }
       if (this.vaoEdge) gl.deleteVertexArray(this.vaoEdge);
       if (this.vaoEdgeMacro) gl.deleteVertexArray(this.vaoEdgeMacro);
+      if (this.vaoEdgeLong) gl.deleteVertexArray(this.vaoEdgeLong);
       if (this.vaoPts) gl.deleteVertexArray(this.vaoPts);
       if (this.vaoHub) gl.deleteVertexArray(this.vaoHub);
       if (this.vaoWire) gl.deleteVertexArray(this.vaoWire);
@@ -1137,6 +1282,9 @@ export class WebGL2RendererBackend implements IRendererBackend {
       if (this.progRing) gl.deleteProgram(this.progRing);
       if (this.progBloomBright) gl.deleteProgram(this.progBloomBright);
       if (this.progBloomBlur) gl.deleteProgram(this.progBloomBlur);
+      if (this.progBloomKaris) gl.deleteProgram(this.progBloomKaris);
+      if (this.progBloomDown) gl.deleteProgram(this.progBloomDown);
+      if (this.progBloomUp) gl.deleteProgram(this.progBloomUp);
       if (this.bufRing) gl.deleteBuffer(this.bufRing);
       if (this.vaoRing) gl.deleteVertexArray(this.vaoRing);
       if (this.vaoTone) gl.deleteVertexArray(this.vaoTone);
@@ -1177,13 +1325,112 @@ export class WebGL2RendererBackend implements IRendererBackend {
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.ringVertArr.subarray(0, this.ringVertCount * HOLO_RING_VERTEX_STRIDE));
   }
 
-  private renderBloomPasses(gl: WebGL2RenderingContext, threshold: number): void {
-    if (!this.hdrTex || !this.bloomFboA || !this.bloomFboB || !this.bloomTexA || !this.bloomTexB) return;
+  private renderBloomPasses(gl: WebGL2RenderingContext, threshold: number): number {
+    if (
+      this.hdrTex &&
+      this.progBloomKaris &&
+      this.progBloomDown &&
+      this.progBloomUp &&
+      this.bloomMipFbo[0] &&
+      this.bloomMipTex[0] &&
+      this.bloomUpFbo[0] &&
+      this.bloomMipTex[1] &&
+      this.bloomMipTex[2] &&
+      this.bloomMipTex[3] &&
+      this.bloomMipFbo[1] &&
+      this.bloomMipFbo[2] &&
+      this.bloomMipFbo[3] &&
+      this.bloomUpFbo[1] &&
+      this.bloomUpFbo[2] &&
+      this.bloomUpTex[0] &&
+      this.bloomUpTex[1] &&
+      this.bloomUpTex[2]
+    ) {
+      gl.disable(gl.DEPTH_TEST);
+      gl.depthMask(false);
+      gl.disable(gl.BLEND);
+      gl.bindVertexArray(this.vaoBloom ?? this.vaoTone);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomMipFbo[0]);
+      gl.viewport(0, 0, this.bloomMipW[0]!, this.bloomMipH[0]!);
+      gl.useProgram(this.progBloomKaris);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.hdrTex);
+      gl.uniform1i(this.uBloomKaris.uHdrTex!, 0);
+      gl.uniform2f(this.uBloomKaris.uTexel!, 1 / Math.max(1, this.pixelWidth), 1 / Math.max(1, this.pixelHeight));
+      gl.uniform1f(this.uBloomKaris.uBloomThreshold!, threshold);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      gl.useProgram(this.progBloomDown);
+      gl.uniform1i(this.uBloomDown.uSrcTex!, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomMipFbo[1]);
+      gl.viewport(0, 0, this.bloomMipW[1]!, this.bloomMipH[1]!);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.bloomMipTex[0]);
+      gl.uniform2f(this.uBloomDown.uTexel!, 1 / Math.max(1, this.bloomMipW[0]!), 1 / Math.max(1, this.bloomMipH[0]!));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomMipFbo[2]);
+      gl.viewport(0, 0, this.bloomMipW[2]!, this.bloomMipH[2]!);
+      gl.bindTexture(gl.TEXTURE_2D, this.bloomMipTex[1]);
+      gl.uniform2f(this.uBloomDown.uTexel!, 1 / Math.max(1, this.bloomMipW[1]!), 1 / Math.max(1, this.bloomMipH[1]!));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomMipFbo[3]);
+      gl.viewport(0, 0, this.bloomMipW[3]!, this.bloomMipH[3]!);
+      gl.bindTexture(gl.TEXTURE_2D, this.bloomMipTex[2]);
+      gl.uniform2f(this.uBloomDown.uTexel!, 1 / Math.max(1, this.bloomMipW[2]!), 1 / Math.max(1, this.bloomMipH[2]!));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      gl.useProgram(this.progBloomUp);
+      gl.uniform1i(this.uBloomUp.uSrcTex!, 0);
+      gl.uniform1i(this.uBloomUp.uPrevTex!, 1);
+      gl.uniform1f(this.uBloomUp.uRadius!, 1.0);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomUpFbo[2]);
+      gl.viewport(0, 0, this.bloomMipW[2]!, this.bloomMipH[2]!);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.bloomMipTex[3]);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.bloomMipTex[2]);
+      gl.uniform2f(this.uBloomUp.uTexel!, 1 / Math.max(1, this.bloomMipW[2]!), 1 / Math.max(1, this.bloomMipH[2]!));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomUpFbo[1]);
+      gl.viewport(0, 0, this.bloomMipW[1]!, this.bloomMipH[1]!);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.bloomUpTex[2]);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.bloomMipTex[1]);
+      gl.uniform2f(this.uBloomUp.uTexel!, 1 / Math.max(1, this.bloomMipW[1]!), 1 / Math.max(1, this.bloomMipH[1]!));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomUpFbo[0]);
+      gl.viewport(0, 0, this.bloomMipW[0]!, this.bloomMipH[0]!);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.bloomUpTex[1]);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.bloomMipTex[0]);
+      gl.uniform2f(this.uBloomUp.uTexel!, 1 / Math.max(1, this.bloomMipW[0]!), 1 / Math.max(1, this.bloomMipH[0]!));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      return 7;
+    }
+
+    if (
+      !this.hdrTex ||
+      !this.bloomFboA ||
+      !this.bloomFboB ||
+      !this.bloomTexA ||
+      !this.bloomTexB ||
+      !this.progBloomBright ||
+      !this.progBloomBlur
+    ) {
+      return 0;
+    }
     gl.disable(gl.DEPTH_TEST);
     gl.depthMask(false);
     gl.disable(gl.BLEND);
     gl.bindVertexArray(this.vaoBloom ?? this.vaoTone);
-
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomFboA);
     gl.viewport(0, 0, this.bloomWidth, this.bloomHeight);
     gl.useProgram(this.progBloomBright);
@@ -1193,11 +1440,10 @@ export class WebGL2RendererBackend implements IRendererBackend {
     gl.uniform1f(this.uBloomBright.uBloomThreshold!, threshold);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomFboB);
     gl.useProgram(this.progBloomBlur);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.bloomTexA);
     gl.uniform1i(this.uBloomBlur.uSrcTex!, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomFboB);
+    gl.bindTexture(gl.TEXTURE_2D, this.bloomTexA);
     gl.uniform2f(this.uBloomBlur.uDirection!, 1 / Math.max(1, this.bloomWidth), 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -1205,6 +1451,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
     gl.bindTexture(gl.TEXTURE_2D, this.bloomTexB);
     gl.uniform2f(this.uBloomBlur.uDirection!, 0, 1 / Math.max(1, this.bloomHeight));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    return 3;
   }
 
   private populateClusterUniforms(
@@ -1329,6 +1576,10 @@ export class WebGL2RendererBackend implements IRendererBackend {
       this.edgeLensArr[e4 + 2] = b.nodeInfoDensity[s] ?? 0.35;
       this.edgeLensArr[e4 + 3] = b.nodeInfoDensity[t] ?? 0.35;
 
+      const f2 = i * 2;
+      this.edgeFiberArr[f2] = b.edgeBundleDensity?.[e] ?? 1;
+      this.edgeFiberArr[f2 + 1] = b.edgeFiberClass?.[e] ?? ((b.nodeClusterIds[s] ?? 0) !== (b.nodeClusterIds[t] ?? 0) ? 1 : 0);
+
       this.edgePcArr[e3] = cp[src3]!;
       this.edgePcArr[e3 + 1] = cp[src3 + 1]!;
       this.edgePcArr[e3 + 2] = cp[src3 + 2]!;
@@ -1425,6 +1676,51 @@ export class WebGL2RendererBackend implements IRendererBackend {
     gl.enableVertexAttribArray(7);
     gl.vertexAttribPointer(7, 3, gl.FLOAT, false, 0, 0);
     gl.vertexAttribDivisor(7, 1);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufEdgeFiber);
+    gl.bufferData(gl.ARRAY_BUFFER, this.edgeFiberArr, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(8);
+    gl.vertexAttribPointer(8, 2, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(8, 1);
+  }
+
+  private ensureAnalyticAttributes(dataset: GraphDataset): void {
+    const b = dataset.buffers;
+    const N = b.nodeCount;
+    if (!b.nodeParticipationPi || b.nodeParticipationPi.length !== N) {
+      b.nodeParticipationPi = new Float32Array(N);
+    }
+    if (!b.nodeMixEntropy || b.nodeMixEntropy.length !== N) {
+      b.nodeMixEntropy = new Float32Array(N);
+    }
+    const csr = ensureDatasetCsr(dataset);
+    computeParticipationAndEntropy(
+      N,
+      csr,
+      b.nodeClusterIds,
+      b.nodeFlags,
+      b.nodeParticipationPi,
+      b.nodeMixEntropy,
+    );
+    const E = b.edgeCount;
+    if (!b.edgeBundleDensity || b.edgeBundleDensity.length !== E) {
+      b.edgeBundleDensity = new Float32Array(E);
+    }
+    if (!b.edgeFiberClass || b.edgeFiberClass.length !== E) {
+      b.edgeFiberClass = new Float32Array(E);
+    }
+    if (this.nodeDegrees.length !== N) this.nodeDegrees = new Uint32Array(N);
+    fillDegreesForPriority(b, csr, this.nodeDegrees);
+    computeBundleDensityFactors(
+      E,
+      b.edgeSources,
+      b.edgeTargets,
+      b.nodeClusterIds,
+      b.nodeClusterL0,
+      this.nodeDegrees,
+      b.edgeBundleDensity,
+      b.edgeFiberClass,
+    );
   }
 
   private displayClusterId(buffers: GraphSimulationBuffers, nodeIndex: number): number {
@@ -1456,6 +1752,9 @@ export class WebGL2RendererBackend implements IRendererBackend {
     this.progRing = this.createProgram(gl, RING_VERTEX_SHADER, RING_FRAGMENT_SHADER, 'Rings');
     this.progBloomBright = this.createProgram(gl, TONEMAP_VERTEX_SHADER, BLOOM_BRIGHT_FRAGMENT_SHADER, 'BloomBright');
     this.progBloomBlur = this.createProgram(gl, TONEMAP_VERTEX_SHADER, BLOOM_BLUR_FRAGMENT_SHADER, 'BloomBlur');
+    this.progBloomKaris = this.createProgram(gl, TONEMAP_VERTEX_SHADER, BLOOM_KARIS_FRAGMENT_SHADER, 'BloomKaris');
+    this.progBloomDown = this.createProgram(gl, TONEMAP_VERTEX_SHADER, BLOOM_KAWASE_DOWN_FRAGMENT_SHADER, 'BloomDown');
+    this.progBloomUp = this.createProgram(gl, TONEMAP_VERTEX_SHADER, BLOOM_KAWASE_UP_FRAGMENT_SHADER, 'BloomUp');
 
     const extFloat = gl.getExtension('EXT_color_buffer_float');
     const extHalf = gl.getExtension('EXT_color_buffer_half_float');
@@ -1499,6 +1798,9 @@ export class WebGL2RendererBackend implements IRendererBackend {
     this.uRing = this.lookupUniforms(gl, this.progRing, ['uViewProj', 'uLinearOutput']);
     this.uBloomBright = this.lookupUniforms(gl, this.progBloomBright, ['uHdrTex', 'uBloomThreshold']);
     this.uBloomBlur = this.lookupUniforms(gl, this.progBloomBlur, ['uSrcTex', 'uDirection']);
+    this.uBloomKaris = this.lookupUniforms(gl, this.progBloomKaris, ['uHdrTex', 'uTexel', 'uBloomThreshold']);
+    this.uBloomDown = this.lookupUniforms(gl, this.progBloomDown, ['uSrcTex', 'uTexel']);
+    this.uBloomUp = this.lookupUniforms(gl, this.progBloomUp, ['uSrcTex', 'uPrevTex', 'uTexel', 'uRadius']);
 
     this.matcapTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.matcapTex);
@@ -1512,8 +1814,10 @@ export class WebGL2RendererBackend implements IRendererBackend {
 
     this.vaoEdge = gl.createVertexArray();
     this.vaoEdgeMacro = gl.createVertexArray();
+    this.vaoEdgeLong = gl.createVertexArray();
     this.bufEdgeT = gl.createBuffer();
     this.bufEdgeTMacro = gl.createBuffer();
+    this.bufEdgeTLong = gl.createBuffer();
     this.bufEdgeP0 = gl.createBuffer();
     this.bufEdgeP1 = gl.createBuffer();
     this.bufEdgePc = gl.createBuffer();
@@ -1521,17 +1825,20 @@ export class WebGL2RendererBackend implements IRendererBackend {
     this.bufEdgeMeta = gl.createBuffer();
     this.bufEdgeState = gl.createBuffer();
     this.bufEdgeLens = gl.createBuffer();
+    this.bufEdgeFiber = gl.createBuffer();
 
     this.vaoPts = gl.createVertexArray();
     this.bufPtsPos = gl.createBuffer();
     this.bufPtsMeta = gl.createBuffer();
     this.bufPtsState = gl.createBuffer();
+    this.bufPtsPi = gl.createBuffer();
 
     this.vaoHub = gl.createVertexArray();
     this.bufHubCorner = gl.createBuffer();
     this.bufHubPos = gl.createBuffer();
     this.bufHubMeta = gl.createBuffer();
     this.bufHubState = gl.createBuffer();
+    this.bufHubPi = gl.createBuffer();
 
     this.vaoRing = gl.createVertexArray();
     this.bufRing = gl.createBuffer();

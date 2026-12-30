@@ -159,6 +159,10 @@ export interface GraphSimulationBuffers {
   nodeMasses: Float32Array;
   nodeRecency: Float32Array;
   nodeBridgeScore: Float32Array;
+  /** Coeficiente de participación Guimerà–Amaral `P_i` ∈ [0, 1]. */
+  nodeParticipationPi: Float32Array;
+  /** Entropía de mezcla inter-comunidad (nats), 0 si el nodo es intra-cluster. */
+  nodeMixEntropy: Float32Array;
   nodeInfoDensity: Float32Array;
   nodeFocusState: Float32Array;
   nodeTemperatures: Float32Array;
@@ -169,6 +173,10 @@ export interface GraphSimulationBuffers {
   edgeKindFlags: Uint8Array;
   /** Predicado empaquetado (`relType` 0–15) para `aMeta.w` bits 8–11. 0 = ausente. */
   edgeRelType: Uint8Array;
+  /** Factor de emisividad `n_bundle^{-0.6}` por arista. */
+  edgeBundleDensity: Float32Array;
+  /** 0 = fibra U intra-cluster; 1 = autopista comisural inter-cluster. */
+  edgeFiberClass: Float32Array;
   edgeControlPoints: Float32Array;
   /** Segundo punto de control cúbico (`E * 3`). Ausente ⇒ render cuadrático clásico. */
   edgeControlPoints2?: Float32Array;
@@ -302,6 +310,10 @@ export interface TopologySimConfig {
   thetaHot: number;
   thetaCold: number;
   ktax: number;
+  /** Escala radial de comunidades pequeñas (0.25–1.20). Default 0.58: cáscara intersticial. */
+  smallClusterRadialScale: number;
+  /** Cohesión isotrópica extra de comunidades pequeñas (0.50–2.60). Default 1.55. */
+  smallClusterCohesion: number;
   kAnchor: number;
   maxDisp: number;
   maxTicksGenesis: number;
@@ -443,6 +455,8 @@ export const DEFAULT_TOPOLOGY_CONFIG: TopologySimConfig = {
   thetaHot: 1.00,
   thetaCold: 1.35,
   ktax: 0.030,
+  smallClusterRadialScale: 0.58,
+  smallClusterCohesion: 1.55,
   kAnchor: 0.45,
   maxDisp: 8.0,
   maxTicksGenesis: 320,

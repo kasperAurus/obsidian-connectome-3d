@@ -45,6 +45,8 @@ export interface ConnectomePluginSettings {
   gamma1: number;
   thetaCold: number;
   ktax: number;
+  smallClusterRadialScale: number;
+  smallClusterCohesion: number;
   workerTimeoutMs: number;
 }
 
@@ -87,6 +89,8 @@ export const DEFAULT_CONNECTOME_SETTINGS: ConnectomePluginSettings = {
   gamma1: 1.25,
   thetaCold: 0.80,
   ktax: 0.014,
+  smallClusterRadialScale: 0.58,
+  smallClusterCohesion: 1.55,
   workerTimeoutMs: 0,
 };
 

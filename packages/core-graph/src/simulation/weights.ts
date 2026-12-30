@@ -382,6 +382,79 @@ export function computeBridgeScores(
 }
 
 /**
+ * Coeficiente de participación Guimerà–Amaral
+ * `P_i = 1 - Σ_s (k_{is} / k_i)²` y entropía de mezcla `-Σ p_s ln p_s`.
+ * O(E) sobre CSR; determinista y Zero-GC salvo el scratch de comunidades.
+ */
+export function computeParticipationAndEntropy(
+  nodeCount: number,
+  csr: CsrAdjacency,
+  nodeClusterIds: Uint32Array,
+  nodeFlags: Uint8Array,
+  outPi: Float32Array,
+  outEntropy: Float32Array,
+): void {
+  let maxC = 0;
+  for (let i = 0; i < nodeCount; i++) {
+    const c = nodeClusterIds[i] ?? 0;
+    if (c > maxC) maxC = c;
+  }
+  const slots = Math.max(1, maxC + 1);
+  const acc = new Float32Array(slots);
+  const seen = new Int32Array(slots);
+  seen.fill(-1);
+  const touched: number[] = [];
+
+  for (let i = 0; i < nodeCount; i++) {
+    if (((nodeFlags[i] ?? 0) & NodeFlag.FUTURE) !== 0) {
+      outPi[i] = 0;
+      outEntropy[i] = 0;
+      continue;
+    }
+    const start = csr.offsets[i]!;
+    const end = csr.offsets[i + 1]!;
+    if (start === end) {
+      outPi[i] = 0;
+      outEntropy[i] = 0;
+      continue;
+    }
+
+    touched.length = 0;
+    let totalW = 0;
+    for (let k = start; k < end; k++) {
+      const nb = csr.neighbors[k]!;
+      if (((nodeFlags[nb] ?? 0) & NodeFlag.FUTURE) !== 0) continue;
+      const w = csr.weights[k]!;
+      const nc = nodeClusterIds[nb] ?? 0;
+      if (nc >= slots) continue;
+      if (seen[nc] !== i) {
+        seen[nc] = i;
+        acc[nc] = 0;
+        touched.push(nc);
+      }
+      acc[nc] = acc[nc]! + w;
+      totalW += w;
+    }
+
+    if (totalW <= 1e-12 || touched.length === 0) {
+      outPi[i] = 0;
+      outEntropy[i] = 0;
+      continue;
+    }
+
+    let sumSq = 0;
+    let entropy = 0;
+    for (let t = 0; t < touched.length; t++) {
+      const p = acc[touched[t]!]! / totalW;
+      sumSq += p * p;
+      if (p > 1e-12) entropy -= p * Math.log(p);
+    }
+    outPi[i] = Math.max(0, Math.min(1, 1 - sumSq));
+    outEntropy[i] = entropy;
+  }
+}
+
+/**
  * Deriva una etiqueta legible para una comunidad emergente de Leiden (`L1..Lk`)
  * a partir de los concepts y etiquetas semánticas de sus miembros (TF-IDF por comunidad).
  * Para etiquetar todas las comunidades con desambiguación entre ellas usar

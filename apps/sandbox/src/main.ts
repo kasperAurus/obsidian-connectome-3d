@@ -141,6 +141,8 @@ class SandboxApp {
         gamma1: this.prefs.gamma1,
         thetaCold: this.prefs.thetaCold,
         ktax: this.prefs.ktax,
+        smallClusterRadialScale: this.prefs.smallClusterRadialScale,
+        smallClusterCohesion: this.prefs.smallClusterCohesion,
       },
       seed: this.seed,
       leafOrbit: this.prefs.leafOrbit,
@@ -552,6 +554,8 @@ class SandboxApp {
     setSlider('ctrl-gamma1', 'val-gamma1', p.gamma1, p.gamma1.toFixed(2));
     setSlider('ctrl-theta', 'val-theta', p.thetaCold, p.thetaCold.toFixed(2));
     setSlider('ctrl-ktax', 'val-ktax', p.ktax, p.ktax.toFixed(3));
+    setSlider('ctrl-small-radial', 'val-small-radial', p.smallClusterRadialScale, p.smallClusterRadialScale.toFixed(2));
+    setSlider('ctrl-small-cohesion', 'val-small-cohesion', p.smallClusterCohesion, p.smallClusterCohesion.toFixed(2));
 
     setSlider('ctrl-node-scale', 'val-node-scale', p.nodeSizeScale, `${p.nodeSizeScale.toFixed(2)}×`);
     setSlider('ctrl-hub-scale', 'val-hub-scale', p.hubScale, `${p.hubScale.toFixed(2)}×`);
@@ -642,6 +646,8 @@ class SandboxApp {
       gamma1: def.gamma1,
       thetaCold: def.thetaCold,
       ktax: def.ktax,
+      smallClusterRadialScale: def.smallClusterRadialScale,
+      smallClusterCohesion: def.smallClusterCohesion,
     });
     this.syncControlsFromPrefs();
     this.showToast('Defaults restaurados');
@@ -906,6 +912,8 @@ class SandboxApp {
     bindSimSlider('ctrl-gamma1', 'val-gamma1', (gamma1) => { this.driver.updateConfig({ gamma1 }); this.persistPrefsPatch({ gamma1 }); }, (v) => v.toFixed(2), { debounceMs: 180 });
     bindSimSlider('ctrl-theta', 'val-theta', (thetaCold) => { this.driver.updateConfig({ thetaCold }); this.persistPrefsPatch({ thetaCold }); }, (v) => v.toFixed(2), { minIntervalMs: 32 });
     bindSimSlider('ctrl-ktax', 'val-ktax', (ktax) => { this.driver.updateConfig({ ktax }); this.persistPrefsPatch({ ktax }); }, (v) => v.toFixed(3), { minIntervalMs: 32 });
+    bindSimSlider('ctrl-small-radial', 'val-small-radial', (smallClusterRadialScale) => { this.driver.updateConfig({ smallClusterRadialScale }); this.persistPrefsPatch({ smallClusterRadialScale }); }, (v) => v.toFixed(2), { minIntervalMs: 32 });
+    bindSimSlider('ctrl-small-cohesion', 'val-small-cohesion', (smallClusterCohesion) => { this.driver.updateConfig({ smallClusterCohesion }); this.persistPrefsPatch({ smallClusterCohesion }); }, (v) => v.toFixed(2), { minIntervalMs: 32 });
 
     // Esferas & Red
     document.querySelectorAll<HTMLButtonElement>('[data-sphere]').forEach((b) => {

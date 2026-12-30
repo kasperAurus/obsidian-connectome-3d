@@ -27,6 +27,7 @@ import { computeOklchPalette } from './oklch';
 import {
   buildCsrAndMasses,
   computeBridgeScores,
+  computeParticipationAndEntropy,
   labelLeidenClusters,
   type RealAndFullCsr,
 } from './weights';
@@ -173,6 +174,14 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
     );
 
     computeBridgeScores(b.nodeCount, csrData.full, b.nodeClusterIds, b.nodeFlags, b.nodeBridgeScore);
+    computeParticipationAndEntropy(
+      b.nodeCount,
+      csrData.full,
+      b.nodeClusterIds,
+      b.nodeFlags,
+      b.nodeParticipationPi,
+      b.nodeMixEntropy,
+    );
     this.runHeb(b, centroidsL0, vaultCenter);
 
     const memberCounts = new Uint32Array(16);
@@ -326,6 +335,8 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
     const prevKa = this.config.ka;
     const prevKr = this.config.kr;
     const prevKtax = this.config.ktax;
+    const prevSmallR = this.config.smallClusterRadialScale ?? 0.58;
+    const prevSmallC = this.config.smallClusterCohesion ?? 1.55;
     const prevTheta = this.config.thetaCold;
 
     this.config = { ...this.config, ...patch };
@@ -339,6 +350,8 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
       Math.abs(this.config.ka - prevKa) > 0.001 ||
       Math.abs(this.config.kr - prevKr) > 0.001 ||
       Math.abs(this.config.ktax - prevKtax) > 0.0005 ||
+      Math.abs((this.config.smallClusterRadialScale ?? 0.58) - prevSmallR) > 0.001 ||
+      Math.abs((this.config.smallClusterCohesion ?? 1.55) - prevSmallC) > 0.001 ||
       Math.abs(this.config.thetaCold - prevTheta) > 0.001;
 
     if (gammaChanged) {
@@ -415,6 +428,14 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
     );
 
     computeBridgeScores(b.nodeCount, csrData.full, b.nodeClusterIds, b.nodeFlags, b.nodeBridgeScore);
+    computeParticipationAndEntropy(
+      b.nodeCount,
+      csrData.full,
+      b.nodeClusterIds,
+      b.nodeFlags,
+      b.nodeParticipationPi,
+      b.nodeMixEntropy,
+    );
     this.runHeb(b, centroidsL0, vaultCenter);
 
     const memberCounts = new Uint32Array(16);

@@ -79,6 +79,57 @@ const zoneOrder = new Int32Array(MAX_ORBITAL_ZONES);
 const zoneTargetX = new Float32Array(MAX_ORBITAL_ZONES);
 const zoneTargetY = new Float32Array(MAX_ORBITAL_ZONES);
 const zoneTargetZ = new Float32Array(MAX_ORBITAL_ZONES);
+const zoneSmallW = new Float32Array(MAX_ORBITAL_ZONES);
+const zoneSmallAnchorX = new Float32Array(MAX_ORBITAL_ZONES);
+const zoneSmallAnchorY = new Float32Array(MAX_ORBITAL_ZONES);
+const zoneSmallAnchorZ = new Float32Array(MAX_ORBITAL_ZONES);
+const zoneSmallAnchorW = new Float32Array(MAX_ORBITAL_ZONES);
+const zoneL0Count = new Float32Array(64);
+const zoneL0SmallW = new Float32Array(64);
+
+function smoothstep01(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-8, edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Peso suave [0,1] de comunidad pequeña: ~1 si está bajo 45 % de la media
+ * o bajo 6 % del total de nodos, sin discontinuidad dura.
+ */
+export function classifySmallCommunityWeight(
+  size: number,
+  meanSize: number,
+  totalNodes: number,
+): number {
+  const sz = Math.max(0, size);
+  const mean = Math.max(1, meanSize);
+  const total = Math.max(1, totalNodes);
+  const byMean = 1 - smoothstep01(0.36 * mean, 0.54 * mean, sz);
+  const byTotal = 1 - smoothstep01(0.045 * total, 0.075 * total, sz);
+  return Math.max(byMean, byTotal);
+}
+
+export function fillSmallCommunityWeights(
+  sizes: Float32Array,
+  count: number,
+  totalNodes: number,
+  out: Float32Array,
+): void {
+  let nComm = 0;
+  let sizeSum = 0;
+  const k = Math.min(count, sizes.length, out.length);
+  for (let c = 0; c < k; c++) {
+    const sz = sizes[c] ?? 0;
+    if (sz > 0) {
+      nComm++;
+      sizeSum += sz;
+    }
+  }
+  const mean = sizeSum / Math.max(1, nComm);
+  for (let c = 0; c < k; c++) {
+    out[c] = classifySmallCommunityWeight(sizes[c] ?? 0, mean, totalNodes);
+  }
+}
 
 /**
  * Radio intra-comunidad esperado a partir del tamaño (miembros o masa).
@@ -157,6 +208,11 @@ export function computeOrbitalZoneTargets(
   communityWeights?: Float32Array,
   nodeCount?: number,
   communitySizes?: Float32Array,
+  smallWeights?: Float32Array,
+  smallRadialScale?: number,
+  smallAnchorX?: Float32Array,
+  smallAnchorY?: Float32Array,
+  smallAnchorZ?: Float32Array,
 ): void {
   const K = Math.min(MAX_ORBITAL_ZONES - 1, Math.max(0, countL1));
   if (K === 0) return;
@@ -239,15 +295,59 @@ export function computeOrbitalZoneTargets(
   const sizeSrc = communitySizes ?? communityWeights;
   const targetShellR = computeOrbitalShellRadius(inferredNodes, K, sizeSrc);
   const orbitalBlend = 0.16 + 0.52 * kNorm;
+  const radialScale = Math.max(0.25, Math.min(1.20, smallRadialScale ?? 0.58));
 
   for (let c = 0; c < K; c++) {
     const c3 = c * 3;
     const cx = centroidsL1[c3] ?? vcX;
     const cy = centroidsL1[c3 + 1] ?? vcY;
     const cz = centroidsL1[c3 + 2] ?? vcZ;
-    const sx = vcX + zoneDirX[c]! * targetShellR;
-    const sy = vcY + zoneDirY[c]! * targetShellR;
-    const sz = vcZ + zoneDirZ[c]! * targetShellR;
+    const smallW = smallWeights && c < smallWeights.length ? smallWeights[c]! : 0;
+    let dirX = zoneDirX[c]!;
+    let dirY = zoneDirY[c]!;
+    let dirZ = zoneDirZ[c]!;
+    let shellR = targetShellR;
+
+    if (smallW > 1e-4) {
+      const ax = smallAnchorX && c < smallAnchorX.length ? smallAnchorX[c]! : vcX;
+      const ay = smallAnchorY && c < smallAnchorY.length ? smallAnchorY[c]! : vcY;
+      const az = smallAnchorZ && c < smallAnchorZ.length ? smallAnchorZ[c]! : vcZ;
+      let ix = ax - vcX;
+      let iy = ay - vcY;
+      let iz = az - vcZ;
+      const iLen = Math.hypot(ix, iy, iz);
+      if (iLen > 1e-3) {
+        ix /= iLen;
+        iy /= iLen;
+        iz /= iLen;
+      } else {
+        ix = zoneFibX[c]!;
+        iy = zoneFibY[c]!;
+        iz = zoneFibZ[c]!;
+      }
+      // Mezcla ancla intersticial + Fibonacci para que los pequeños no colisionen.
+      let nx = ix * 0.62 + zoneFibX[c]! * 0.38;
+      let ny = iy * 0.62 + zoneFibY[c]! * 0.38;
+      let nz = iz * 0.62 + zoneFibZ[c]! * 0.38;
+      const nLen = Math.hypot(nx, ny, nz);
+      if (nLen > 1e-6) {
+        nx /= nLen;
+        ny /= nLen;
+        nz /= nLen;
+      }
+      dirX = dirX * (1 - smallW) + nx * smallW;
+      dirY = dirY * (1 - smallW) + ny * smallW;
+      dirZ = dirZ * (1 - smallW) + nz * smallW;
+      const dLen = Math.hypot(dirX, dirY, dirZ) || 1;
+      dirX /= dLen;
+      dirY /= dLen;
+      dirZ /= dLen;
+      shellR = targetShellR * (1 - smallW + smallW * radialScale);
+    }
+
+    const sx = vcX + dirX * shellR;
+    const sy = vcY + dirY * shellR;
+    const sz = vcZ + dirZ * shellR;
     outX[c] = cx + (sx - cx) * orbitalBlend;
     outY[c] = cy + (sy - cy) * orbitalBlend;
     outZ[c] = cz + (sz - cz) * orbitalBlend;
@@ -353,9 +453,13 @@ export function stepLinLogPhysics(st: LinLogSimulationState): StepPhysicsResult 
     st.vaultCenter,
   );
 
+  const smallRadialScale = config.smallClusterRadialScale ?? 0.58;
+  const smallCohesion = config.smallClusterCohesion ?? 1.55;
+
   if (kTax > 0 && st.countL1 > 0) {
     zoneWeight.fill(0);
     zoneCount.fill(0);
+    zoneL0Count.fill(0);
     for (let i = 0; i < nodeCount; i++) {
       if (((nodeFlags[i] ?? 0) & NodeFlag.FUTURE) !== 0) continue;
       const c = clusterL1[i]!;
@@ -363,7 +467,61 @@ export function stepLinLogPhysics(st: LinLogSimulationState): StepPhysicsResult 
         zoneWeight[c] = zoneWeight[c]! + masses[i]!;
         zoneCount[c] = zoneCount[c]! + 1;
       }
+      const c0 = st.clusterL0[i]!;
+      if (c0 < zoneL0Count.length) zoneL0Count[c0] = zoneL0Count[c0]! + 1;
     }
+    fillSmallCommunityWeights(zoneCount, Math.min(st.countL1, MAX_ORBITAL_ZONES - 1), realCount, zoneSmallW);
+    fillSmallCommunityWeights(zoneL0Count, Math.min(st.countL0, zoneL0Count.length), realCount, zoneL0SmallW);
+
+    zoneSmallAnchorX.fill(0);
+    zoneSmallAnchorY.fill(0);
+    zoneSmallAnchorZ.fill(0);
+    zoneSmallAnchorW.fill(0);
+    const [vcX0, vcY0, vcZ0] = st.vaultCenter;
+    for (let e = 0; e < edgeCount; e++) {
+      if (((edgeKindFlags[e] ?? 0) & EdgeKindFlag.FUTURE_LINK) !== 0) continue;
+      const u = edgeSources[e]!;
+      const v = edgeTargets[e]!;
+      if (
+        ((nodeFlags[u] ?? 0) & NodeFlag.FUTURE) !== 0 ||
+        ((nodeFlags[v] ?? 0) & NodeFlag.FUTURE) !== 0
+      ) {
+        continue;
+      }
+      const cu = clusterL1[u]!;
+      const cv = clusterL1[v]!;
+      if (cu === cv || cu >= MAX_ORBITAL_ZONES - 1 || cv >= MAX_ORBITAL_ZONES - 1) continue;
+      const wu = zoneSmallW[cu] ?? 0;
+      const wv = zoneSmallW[cv] ?? 0;
+      const w = edgeWeights[e]!;
+      if (wu > 0.18 && wv < 0.45) {
+        const c3 = cv * 3;
+        zoneSmallAnchorX[cu] = zoneSmallAnchorX[cu]! + (centroidsL1[c3] ?? vcX0) * w;
+        zoneSmallAnchorY[cu] = zoneSmallAnchorY[cu]! + (centroidsL1[c3 + 1] ?? vcY0) * w;
+        zoneSmallAnchorZ[cu] = zoneSmallAnchorZ[cu]! + (centroidsL1[c3 + 2] ?? vcZ0) * w;
+        zoneSmallAnchorW[cu] = zoneSmallAnchorW[cu]! + w;
+      }
+      if (wv > 0.18 && wu < 0.45) {
+        const c3 = cu * 3;
+        zoneSmallAnchorX[cv] = zoneSmallAnchorX[cv]! + (centroidsL1[c3] ?? vcX0) * w;
+        zoneSmallAnchorY[cv] = zoneSmallAnchorY[cv]! + (centroidsL1[c3 + 1] ?? vcY0) * w;
+        zoneSmallAnchorZ[cv] = zoneSmallAnchorZ[cv]! + (centroidsL1[c3 + 2] ?? vcZ0) * w;
+        zoneSmallAnchorW[cv] = zoneSmallAnchorW[cv]! + w;
+      }
+    }
+    for (let c = 0; c < Math.min(st.countL1, MAX_ORBITAL_ZONES - 1); c++) {
+      const aw = zoneSmallAnchorW[c]!;
+      if (aw > 1e-8) {
+        zoneSmallAnchorX[c] = zoneSmallAnchorX[c]! / aw;
+        zoneSmallAnchorY[c] = zoneSmallAnchorY[c]! / aw;
+        zoneSmallAnchorZ[c] = zoneSmallAnchorZ[c]! / aw;
+      } else {
+        zoneSmallAnchorX[c] = vcX0;
+        zoneSmallAnchorY[c] = vcY0;
+        zoneSmallAnchorZ[c] = vcZ0;
+      }
+    }
+
     computeOrbitalZoneTargets(
       st.countL1,
       centroidsL1,
@@ -375,6 +533,11 @@ export function stepLinLogPhysics(st: LinLogSimulationState): StepPhysicsResult 
       zoneWeight,
       realCount,
       zoneCount,
+      zoneSmallW,
+      smallRadialScale,
+      zoneSmallAnchorX,
+      zoneSmallAnchorY,
+      zoneSmallAnchorZ,
     );
   }
 
@@ -409,19 +572,27 @@ export function stepLinLogPhysics(st: LinLogSimulationState): StepPhysicsResult 
         const dist = Math.hypot(dx, dy, dz);
 
         // Atracción isotrópica al núcleo esférico: los hubs se anclan dentro, no se expulsan.
-        const hubBoost = ((nodeFlags[i] ?? 0) & NodeFlag.HUB) !== 0 ? 1.22 : 1.0;
+        const isHub = ((nodeFlags[i] ?? 0) & NodeFlag.HUB) !== 0;
+        const smallW = zoneSmallW[c] ?? 0;
+        const hubBoost = isHub ? (smallW > 0.45 ? 1.18 : 1.38) : 1.0;
         const massFactor = 0.82 + 0.48 * Math.min(3.0, Math.log1p(mi));
-        const pull = kTax * massFactor * hubBoost;
+        const cohesion = 1 + (smallCohesion - 1) * smallW;
+        const pull = kTax * massFactor * hubBoost * cohesion;
         let tfx = (coreX - px) * pull;
         let tfy = (coreY - py) * pull;
         let tfz = (coreZ - pz) * pull;
 
         // Cáscara local suave: conserva volumen esférico intra-comunidad sin estirar el rayo radial.
         const kNormLocal = Math.min(1.0, kTax / 0.12);
-        const localShell = expectedCommunityRadius(Math.max(1, zoneCount[c]!));
+        let localShell = expectedCommunityRadius(Math.max(1, zoneCount[c]!));
+        localShell *= 1 - 0.28 * smallW;
         if (dist > 1e-4) {
           const radialErr = dist - localShell;
-          const shellGain = kTax * (0.18 + 0.28 * kNormLocal);
+          let shellGain = kTax * (0.18 + 0.28 * kNormLocal) * (1 + 0.55 * smallW);
+          // Halo de grandes: periféricos se sostienen en cáscara esférica; hubs quedan en el núcleo.
+          if (smallW < 0.40 && !isHub && dist > localShell * 0.58) {
+            shellGain *= 1.12;
+          }
           tfx -= (dx / dist) * radialErr * shellGain;
           tfy -= (dy / dist) * radialErr * shellGain;
           tfz -= (dz / dist) * radialErr * shellGain;
@@ -458,7 +629,8 @@ export function stepLinLogPhysics(st: LinLogSimulationState): StepPhysicsResult 
 
       const c0 = st.clusterL0[i]!;
       if (c0 < st.countL0 && c0 * 3 + 2 < st.centroidsL0.length) {
-        const l0Pull = kTax * (0.16 + 0.22 * Math.min(1.0, kTax / 0.12));
+        const l0Small = c0 < zoneL0SmallW.length ? zoneL0SmallW[c0]! : 0;
+        const l0Pull = kTax * (0.16 + 0.22 * Math.min(1.0, kTax / 0.12)) * (1 + (smallCohesion - 1) * 0.65 * l0Small);
         let lfx = (st.centroidsL0[c0 * 3]! - px) * l0Pull;
         let lfy = (st.centroidsL0[c0 * 3 + 1]! - py) * l0Pull;
         let lfz = (st.centroidsL0[c0 * 3 + 2]! - pz) * l0Pull;

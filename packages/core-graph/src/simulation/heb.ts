@@ -484,6 +484,7 @@ export function dampCubicControlPoints(
   p3z: number,
   c1: Float32Array,
   c2: Float32Array,
+  curvature = 1,
 ): void {
   const vx = p3x - p0x;
   const vy = p3y - p0y;
@@ -495,6 +496,10 @@ export function dampCubicControlPoints(
   const ux = vx * invLen;
   const uy = vy * invLen;
   const uz = vz * invLen;
+  const curv = Math.max(0, Math.min(2.6, curvature));
+  // Límites unificados CPU/shader: no se aflojan al subir curvatura (evita pellizcos a 2.60).
+  const knee = chordLen * 0.46;
+  const limit = chordLen * 0.78;
 
   const dampOne = (
     cx: number,
@@ -503,18 +508,18 @@ export function dampCubicControlPoints(
     ctrl: Float32Array,
     isSecond: boolean,
   ): void => {
-    const dx = ctrl[0]! - cx;
-    const dy = ctrl[1]! - cy;
-    const dz = ctrl[2]! - cz;
+    const dx = (ctrl[0]! - cx) * curv;
+    const dy = (ctrl[1]! - cy) * curv;
+    const dz = (ctrl[2]! - cz) * curv;
     const ax = dx * ux + dy * uy + dz * uz;
     const px = dx - ux * ax;
     const py = dy - uy * ax;
     const pz = dz - uz * ax;
 
     const pLen = Math.hypot(px, py, pz);
-    const pScale = pLen > 1e-6 ? softClampMag(pLen, chordLen * 0.48, chordLen * 0.84) / pLen : 1;
-    const minAx = isSecond ? -chordLen * 0.46 : -chordLen * 0.24;
-    const maxAx = isSecond ? chordLen * 0.24 : chordLen * 0.46;
+    const pScale = pLen > 1e-6 ? softClampMag(pLen, knee, limit) / pLen : 1;
+    const minAx = isSecond ? -chordLen * 0.42 : -chordLen * 0.22;
+    const maxAx = isSecond ? chordLen * 0.22 : chordLen * 0.42;
     const axClamped = softClampAxial(ax, minAx, maxAx);
 
     ctrl[0] = cx + ux * axClamped + px * pScale;
@@ -524,6 +529,48 @@ export function dampCubicControlPoints(
 
   dampOne(p0x + vx / 3, p0y + vy / 3, p0z + vz / 3, c1, false);
   dampOne(p0x + (2 * vx) / 3, p0y + (2 * vy) / 3, p0z + (2 * vz) / 3, c2, true);
+}
+
+const arcScratch = new Float32Array(3);
+
+/**
+ * Reparametrización ligera por longitud de arco (4 muestras) para Bézier cúbica.
+ * Devuelve t' ∈ [0, 1] con velocidad más uniforme en aristas de alta curvatura.
+ */
+export function reparameterizeCubicArcLength(
+  p0x: number, p0y: number, p0z: number,
+  c1x: number, c1y: number, c1z: number,
+  c2x: number, c2y: number, c2z: number,
+  p3x: number, p3y: number, p3z: number,
+  t: number,
+): number {
+  const samples = 4;
+  let total = 0;
+  const lens = [0, 0, 0, 0];
+  let px = p0x;
+  let py = p0y;
+  let pz = p0z;
+  for (let i = 1; i <= samples; i++) {
+    evalCubicBezier(p0x, p0y, p0z, c1x, c1y, c1z, c2x, c2y, c2z, p3x, p3y, p3z, i / samples, arcScratch);
+    const d = Math.hypot(arcScratch[0]! - px, arcScratch[1]! - py, arcScratch[2]! - pz);
+    lens[i - 1] = d;
+    total += d;
+    px = arcScratch[0]!;
+    py = arcScratch[1]!;
+    pz = arcScratch[2]!;
+  }
+  if (total < 1e-8) return t < 0 ? 0 : t > 1 ? 1 : t;
+  const target = (t < 0 ? 0 : t > 1 ? 1 : t) * total;
+  let acc = 0;
+  for (let i = 0; i < samples; i++) {
+    const seg = lens[i]!;
+    if (acc + seg >= target || i === samples - 1) {
+      const local = seg > 1e-8 ? (target - acc) / seg : 0;
+      return (i + local) / samples;
+    }
+    acc += seg;
+  }
+  return 1;
 }
 
 function computeCubicControlPoints(

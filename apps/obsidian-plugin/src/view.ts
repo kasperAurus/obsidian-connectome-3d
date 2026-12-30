@@ -329,6 +329,8 @@ export class ConnectomeGraphView extends ItemView {
       gamma1: settings.gamma1,
       thetaCold: settings.thetaCold,
       ktax: settings.ktax,
+      smallClusterRadialScale: settings.smallClusterRadialScale ?? 0.58,
+      smallClusterCohesion: settings.smallClusterCohesion ?? 1.55,
     };
   }
 
@@ -1489,6 +1491,14 @@ export class ConnectomeGraphView extends ItemView {
     addSlider(blkParams, 'Sesgo de campo (k_tax)', 0.0, 0.12, 0.001, settings.ktax, (v) => v.toFixed(3), (ktax) => {
       this.driver?.updateConfig?.({ ktax });
       this.queueSaveSettings({ ktax });
+    }, { minIntervalMs: 32 });
+    addSlider(blkParams, 'Radio grupos pequeños', 0.25, 1.20, 0.01, settings.smallClusterRadialScale ?? 0.58, (v) => v.toFixed(2), (smallClusterRadialScale) => {
+      this.driver?.updateConfig?.({ smallClusterRadialScale });
+      this.queueSaveSettings({ smallClusterRadialScale });
+    }, { minIntervalMs: 32 });
+    addSlider(blkParams, 'Cohesión grupos pequeños', 0.50, 2.60, 0.01, settings.smallClusterCohesion ?? 1.55, (v) => v.toFixed(2), (smallClusterCohesion) => {
+      this.driver?.updateConfig?.({ smallClusterCohesion });
+      this.queueSaveSettings({ smallClusterCohesion });
     }, { minIntervalMs: 32 });
 
     const blkAudit = paneMotor.createDiv({ cls: 'c3d-section' });

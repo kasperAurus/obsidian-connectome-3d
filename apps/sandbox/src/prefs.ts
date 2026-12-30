@@ -17,6 +17,8 @@ export interface SandboxPrefs {
   gamma1: number;
   thetaCold: number;
   ktax: number;
+  smallClusterRadialScale: number;
+  smallClusterCohesion: number;
   // Esferas & Tema / Paleta
   visualTheme: VisualThemeId;
   colorPalette: ColorPaletteMode;
@@ -72,6 +74,8 @@ export function getDefaultSandboxPrefs(): SandboxPrefs {
     gamma1: DEFAULT_TOPOLOGY_CONFIG.gamma1,
     thetaCold: DEFAULT_TOPOLOGY_CONFIG.thetaCold,
     ktax: DEFAULT_TOPOLOGY_CONFIG.ktax,
+    smallClusterRadialScale: DEFAULT_TOPOLOGY_CONFIG.smallClusterRadialScale,
+    smallClusterCohesion: DEFAULT_TOPOLOGY_CONFIG.smallClusterCohesion,
 
     visualTheme: DEFAULT_THEME_CONFIG.visualTheme ?? 'cosmic',
     colorPalette: DEFAULT_THEME_CONFIG.colorPalette ?? 'cosmic',
@@ -143,6 +147,8 @@ export function loadSandboxPrefs(storage: Pick<Storage, 'getItem'> | null = defa
       gamma1: clampNum(parsed.gamma1, 0.35, 2.2, def.gamma1),
       thetaCold: clampNum(parsed.thetaCold, 0.45, 1.35, def.thetaCold),
       ktax: clampNum(parsed.ktax, 0.0, 0.12, def.ktax),
+      smallClusterRadialScale: clampNum(parsed.smallClusterRadialScale, 0.25, 1.20, def.smallClusterRadialScale),
+      smallClusterCohesion: clampNum(parsed.smallClusterCohesion, 0.50, 2.60, def.smallClusterCohesion),
 
       visualTheme:
         typeof parsed.visualTheme === 'string' && VALID_THEMES.has(parsed.visualTheme)

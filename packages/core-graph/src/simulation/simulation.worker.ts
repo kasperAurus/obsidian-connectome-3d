@@ -18,7 +18,7 @@ import { stepLinLogPhysics, type LinLogSimulationState } from './linlog';
 import { FlatOctreePool } from './octree';
 import { computeOklchPalette } from './oklch';
 import type { WorkerInboundMsg, WorkerOutboundMsg } from './protocol';
-import { buildCsrAndMasses, computeBridgeScores, type RealAndFullCsr } from './weights';
+import { buildCsrAndMasses, computeBridgeScores, computeParticipationAndEntropy, type RealAndFullCsr } from './weights';
 
 interface WorkerScopeLike {
   onmessage: ((ev: MessageEvent<WorkerInboundMsg>) => void) | null;
@@ -34,6 +34,8 @@ interface ActiveWorkerSim extends LinLogSimulationState {
   edgeControlPoints2: Float32Array;
   nodeRadii: Float32Array;
   nodeBridgeScore: Float32Array;
+  nodeParticipationPi: Float32Array;
+  nodeMixEntropy: Float32Array;
   modularityQ: number;
   seed: number;
   paused: boolean;
@@ -326,6 +328,14 @@ function runCommunitiesForActive(active: ActiveWorkerSim): void {
     nodeFlags,
     active.nodeBridgeScore,
   );
+  computeParticipationAndEntropy(
+    nodeCount,
+    csrData.full,
+    clusterL1,
+    nodeFlags,
+    active.nodeParticipationPi,
+    active.nodeMixEntropy,
+  );
 
   runHeb(active);
 }
@@ -367,6 +377,8 @@ function handleInitGraph(msg: Extract<WorkerInboundMsg, { type: 'INIT_GRAPH' }>)
     masses: csrData.masses,
     nodeRadii: csrData.radii,
     nodeBridgeScore: new Float32Array(msg.nodeCount),
+    nodeParticipationPi: new Float32Array(msg.nodeCount),
+    nodeMixEntropy: new Float32Array(msg.nodeCount),
     temperatures,
     nodeFlags: msg.nodeFlags,
 
@@ -478,6 +490,8 @@ function handleIncrementalUpdate(
   sim.masses = csrData.masses;
   sim.nodeRadii = csrData.radii;
   sim.nodeBridgeScore = new Float32Array(msg.nodeCount);
+  sim.nodeParticipationPi = new Float32Array(msg.nodeCount);
+  sim.nodeMixEntropy = new Float32Array(msg.nodeCount);
   sim.temperatures = temperatures;
   sim.nodeFlags = msg.nodeFlags;
   sim.edgeSources = msg.edgeSources;
@@ -635,6 +649,8 @@ workerScope.onmessage = (event: MessageEvent<WorkerInboundMsg>): void => {
       const prevKa = sim.config.ka;
       const prevKr = sim.config.kr;
       const prevKtax = sim.config.ktax;
+      const prevSmallR = sim.config.smallClusterRadialScale ?? 0.58;
+      const prevSmallC = sim.config.smallClusterCohesion ?? 1.55;
       const prevTheta = sim.config.thetaCold;
       sim.config = { ...sim.config, ...msg.config };
       const gammaChanged =
@@ -644,6 +660,8 @@ workerScope.onmessage = (event: MessageEvent<WorkerInboundMsg>): void => {
         Math.abs(sim.config.ka - prevKa) > 0.001 ||
         Math.abs(sim.config.kr - prevKr) > 0.001 ||
         Math.abs(sim.config.ktax - prevKtax) > 0.0005 ||
+        Math.abs((sim.config.smallClusterRadialScale ?? 0.58) - prevSmallR) > 0.001 ||
+        Math.abs((sim.config.smallClusterCohesion ?? 1.55) - prevSmallC) > 0.001 ||
         Math.abs(sim.config.thetaCold - prevTheta) > 0.001;
       if (gammaChanged) {
         runCommunitiesForActive(sim);
