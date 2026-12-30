@@ -396,6 +396,8 @@ export interface ConnectomeEngineOptions {
   filters?: Partial<GraphFilterState>;
   initialCamera?: Partial<CameraState>;
   preferredBackend?: RenderBackendPreference;
+  /** Margen táctil izquierdo; solo Obsidian iOS debe pasar ~20. Fuera de iOS queda 0. */
+  iosLeftEdgeGuardPx?: number;
 }
 
 export interface IRendererBackend {

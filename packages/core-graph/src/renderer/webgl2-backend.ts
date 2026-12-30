@@ -195,6 +195,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
   private lastEdgeBudget = -1;
   private lastThinning = -1;
   private lastMinWeight = -1;
+  private layoutRadius = 260;
   private readonly frustumPlanes = new Float32Array(24);
   private ptsMetaArr: Float32Array = new Float32Array(0);
   private ptsStateArr: Float32Array = new Float32Array(0);
@@ -537,6 +538,10 @@ export class WebGL2RendererBackend implements IRendererBackend {
     }
   }
 
+  public setLayoutRadius(radius: number): void {
+    if (Number.isFinite(radius) && radius > 0) this.layoutRadius = radius;
+  }
+
   public resize(widthCss: number, heightCss: number, dpr: number): void {
     this.viewWidthCss = Math.max(1, widthCss);
     this.viewHeightCss = Math.max(1, heightCss);
@@ -737,10 +742,12 @@ export class WebGL2RendererBackend implements IRendererBackend {
       camera.position[1] - camera.target[1],
       camera.position[2] - camera.target[2],
     );
+    const lodScale = Math.max(0.25, this.layoutRadius / 260);
+    const lodCamDist = camDist / lodScale;
     const edgeBudget = hasPriorityOverlay
       ? ds.buffers.edgeCount
       : Math.max(0, Math.floor(ds.buffers.edgeCount * edgeDensity));
-    const camTier = camDist > 420 ? 2 : camDist > MACRO_CAM_DIST ? 1 : 0;
+    const camTier = lodCamDist > 420 ? 2 : lodCamDist > MACRO_CAM_DIST ? 1 : 0;
     const thinning = theme.edgeThinning ?? 1.00;
     if (
       camTier !== this.lastCamTier ||
@@ -752,7 +759,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       this.lastVisiblePrefix = visiblePriorityPrefix(
         this.edgeDrawOrder,
         edgeBudget,
-        camDist,
+        lodCamDist,
         filters.minEdgeWeight,
         thinning,
         ds.buffers.edgeWeights,
@@ -787,8 +794,8 @@ export class WebGL2RendererBackend implements IRendererBackend {
     let drawCalls = 0;
 
     // 0. Anillos holográficos Macro (antes de las fibras, aditivo, sin depth write)
-    if (phase3c.uHoloRings > 1e-5 && camDist > 190 && this.progRing && this.vaoRing) {
-      this.rebuildRingGeometry(ds, camDist, phase3c.uHoloRings);
+    if (phase3c.uHoloRings > 1e-5 && lodCamDist > 190 && this.progRing && this.vaoRing) {
+      this.rebuildRingGeometry(ds, lodCamDist, phase3c.uHoloRings);
       if (this.ringVertCount > 0) {
         gl.disable(gl.DEPTH_TEST);
         gl.depthMask(false);
@@ -836,7 +843,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       gl.uniform1f(this.uEdge.uCoreGradient!, coreGradient);
       gl.uniform1f(this.uEdge.uNoPastel!, noPastel);
       gl.uniform1f(this.uEdge.uUseCubic!, (theme.edgeBundling ?? 0.90) > 1e-6 ? 1.0 : 0.0);
-      gl.uniform1f(this.uEdge.uCamDist!, camDist);
+      gl.uniform1f(this.uEdge.uCamDist!, lodCamDist);
       gl.uniform1f(this.uEdge.uEdgeThinning!, theme.edgeThinning ?? 1.00);
       gl.uniform1f(this.uEdge.uDepthAtten!, phase3c.uDepthAtten);
       gl.uniform1f(this.uEdge.uLinearOutput!, linearOutput);
@@ -854,7 +861,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
       gl.uniform3fv(this.uEdge.uClusterCentroid!, this.clusterCentroidUniform);
       gl.uniform1fv(this.uEdge.uClusterVisible!, this.clusterVisibleUniform);
 
-      const macroLod = camDist > MACRO_CAM_DIST;
+      const macroLod = lodCamDist > MACRO_CAM_DIST;
       gl.bindVertexArray(macroLod ? this.vaoEdgeMacro : this.vaoEdge);
       gl.drawArraysInstanced(
         gl.TRIANGLE_STRIP,

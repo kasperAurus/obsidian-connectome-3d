@@ -203,6 +203,109 @@ function maxRadialElongation(st: LinLogSimulationState): number {
   return maxRatio;
 }
 
+function boundingRadius(st: LinLogSimulationState): number {
+  const [vcX, vcY, vcZ] = st.vaultCenter;
+  let maxR = 0;
+  for (let i = 0; i < st.nodeCount; i++) {
+    const r = Math.hypot(
+      st.positions[i * 3]! - vcX,
+      st.positions[i * 3 + 1]! - vcY,
+      st.positions[i * 3 + 2]! - vcZ,
+    );
+    if (r > maxR) maxR = r;
+  }
+  return maxR;
+}
+
+function minInterClusterSeparation(st: LinLogSimulationState): number {
+  let minD = Infinity;
+  for (let a = 0; a < st.countL1; a++) {
+    const ax = st.centroidsL1[a * 3]!;
+    const ay = st.centroidsL1[a * 3 + 1]!;
+    const az = st.centroidsL1[a * 3 + 2]!;
+    for (let b = a + 1; b < st.countL1; b++) {
+      const d = Math.hypot(
+        ax - st.centroidsL1[b * 3]!,
+        ay - st.centroidsL1[b * 3 + 1]!,
+        az - st.centroidsL1[b * 3 + 2]!,
+      );
+      if (d < minD) minD = d;
+    }
+  }
+  return minD;
+}
+
+function buildFourKGraph(): SynthLayout {
+  const sizes = [720, 680, 640, 520, 480, 420, 310, 230];
+  const nodeCount = sizes.reduce((a, b) => a + b, 0);
+  const clusterL1 = new Uint32Array(nodeCount);
+  const clusterL0 = new Uint32Array(nodeCount);
+  const starts: number[] = [];
+  let cursor = 0;
+  for (let c = 0; c < sizes.length; c++) {
+    starts.push(cursor);
+    for (let k = 0; k < sizes[c]!; k++) {
+      clusterL1[cursor] = c;
+      clusterL0[cursor] = c;
+      cursor++;
+    }
+  }
+
+  const src: number[] = [];
+  const dst: number[] = [];
+  const w: number[] = [];
+  for (let c = 0; c < sizes.length; c++) {
+    const s = starts[c]!;
+    const sz = sizes[c]!;
+    for (let i = 1; i < sz; i++) {
+      src.push(s);
+      dst.push(s + i);
+      w.push(0.72);
+    }
+    for (let i = 1; i < sz - 1; i += 3) {
+      src.push(s + i);
+      dst.push(s + i + 1);
+      w.push(0.28);
+    }
+  }
+  for (let a = 0; a < 4; a++) {
+    src.push(starts[a]!);
+    dst.push(starts[(a + 1) % 4]!);
+    w.push(0.20);
+  }
+  for (let c = 4; c < sizes.length; c++) {
+    src.push(starts[c]!);
+    dst.push(starts[c % 4]!);
+    w.push(0.16);
+  }
+
+  const flags = new Uint8Array(nodeCount);
+  const info = new Float32Array(nodeCount);
+  for (let c = 0; c < sizes.length; c++) {
+    flags[starts[c]!] = NodeFlag.HUB;
+  }
+  for (let i = 0; i < nodeCount; i++) info[i] = (flags[i]! & NodeFlag.HUB) !== 0 ? 0.9 : 0.35;
+
+  const edgeSources = Uint32Array.from(src);
+  const edgeTargets = Uint32Array.from(dst);
+  const edgeWeights = Float32Array.from(w);
+  const edgeKindFlags = new Uint8Array(src.length).fill(EdgeKindFlag.EXPLICIT_LINK);
+  const csr = buildCsrAndMasses(nodeCount, edgeSources, edgeTargets, edgeWeights, edgeKindFlags, flags, info);
+  return {
+    nodeCount,
+    countL1: sizes.length,
+    clusterL1,
+    clusterL0,
+    flags,
+    edgeSources,
+    edgeTargets,
+    edgeWeights,
+    edgeKindFlags,
+    masses: csr.masses,
+    fullCsr: csr.full,
+  };
+}
+
 function axisBalance(st: LinLogSimulationState): { spanX: number; spanY: number; spanZ: number; ratio: number } {
   const xs: number[] = [];
   const ys: number[] = [];
@@ -234,6 +337,42 @@ describe('Zonificación k_tax isotrópica y cáscara orbital 3D fija', () => {
     assert.ok(
       axes.ratio <= 1.75,
       `balance de ejes maxSpan/minSpan=${axes.ratio.toFixed(3)} (X=${axes.spanX.toFixed(1)}, Y=${axes.spanY.toFixed(1)}, Z=${axes.spanZ.toFixed(1)}) no debe colapsar a pancake`,
+    );
+    for (let i = 0; i < st.positions.length; i++) {
+      assert.equal(Number.isFinite(st.positions[i]!), true);
+    }
+  });
+
+  it('con ka=2.50, kr=25.5, k_tax=0.120 un grafo de ~4k nodos no colapsa el radio envolvente ni fusiona comunidades', () => {
+    const g = buildFourKGraph();
+    assert.ok(g.nodeCount >= 3900 && g.nodeCount <= 4100, `n=${g.nodeCount} debe rondar 4k`);
+    const st = makeState(g, { ...DEFAULT_TOPOLOGY_CONFIG, ka: 2.50, kr: 25.5, ktax: 0.120 });
+    st.maxTicks = 220;
+    runUntilSettled(st, 220);
+
+    const elong = maxRadialElongation(st);
+    const axes = axisBalance(st);
+    const boundR = boundingRadius(st);
+    const sep = minInterClusterSeparation(st);
+    assert.ok(
+      elong <= 1.65,
+      `elongación radial máxima stdRad/stdTan=${elong.toFixed(3)} debe permanecer ≤ 1.65`,
+    );
+    assert.ok(
+      axes.ratio <= 1.75,
+      `balance de ejes maxSpan/minSpan=${axes.ratio.toFixed(3)} (X=${axes.spanX.toFixed(1)}, Y=${axes.spanY.toFixed(1)}, Z=${axes.spanZ.toFixed(1)})`,
+    );
+    assert.ok(
+      boundR >= 260,
+      `radio envolvente=${boundR.toFixed(1)} no debe colapsar por debajo de ~260–300 en un grafo ~4k`,
+    );
+    assert.ok(
+      boundR <= 520,
+      `radio envolvente=${boundR.toFixed(1)} no debe dispararse fuera de la escala de layout`,
+    );
+    assert.ok(
+      sep >= 48,
+      `separación inter-cluster mínima=${sep.toFixed(1)} debe conservar comunidades separadas`,
     );
     for (let i = 0; i < st.positions.length; i++) {
       assert.equal(Number.isFinite(st.positions[i]!), true);

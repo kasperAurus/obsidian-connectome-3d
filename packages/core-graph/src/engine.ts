@@ -113,11 +113,18 @@ export class ConnectomeEngine {
   private initialSettledFramed = false;
   private safeFrameMargins: SafeFrameMargins = { ...DEFAULT_SAFE_FRAME_MARGINS };
   private lastSafeFrame: SafeFrameResult | null = null;
+  private layoutRadius = 260;
+  private pendingResize = false;
+  private pendingResizeW: number | undefined;
+  private pendingResizeH: number | undefined;
+  private lastHoverMs = 0;
+  private readonly iosLeftEdgeGuardPx: number;
 
   constructor(options: ConnectomeEngineOptions) {
     this.container = options.container;
     this.callbacks = options.callbacks ?? {};
     this.preferredBackend = options.preferredBackend ?? 'auto';
+    this.iosLeftEdgeGuardPx = options.iosLeftEdgeGuardPx ?? 0;
 
     this.theme = { ...DEFAULT_THEME_CONFIG, ...options.theme };
     this.filters = { ...DEFAULT_FILTER_STATE, ...options.filters };
@@ -143,6 +150,7 @@ export class ConnectomeEngine {
 
     this.applyCanvasBackground();
     this.canvas.style.touchAction = 'none';
+    this.canvas.style.cursor = 'grab';
 
     if (options.labelCanvas) {
       this.labelCanvas = options.labelCanvas;
@@ -242,17 +250,22 @@ export class ConnectomeEngine {
           this.camera.position[1] - this.camera.target[1],
           this.camera.position[2] - this.camera.target[2],
         ) || 260,
+        fovDeg: this.camera.fovDeg,
+        iosLeftEdgeGuardPx: this.iosLeftEdgeGuardPx,
         onUserInput: () => {
           this.cameraTouchedByUser = true;
         },
         callbacks: {
           onMove: () => this.triggerDynamicDpr(),
-          onTap: (cx, cy) => this.handlePointerTap(cx, cy, false),
-          onDoubleTap: (cx, cy) => this.handlePointerTap(cx, cy, true),
+          onTap: (cx, cy, pointerType) => this.handlePointerTap(cx, cy, false, pointerType),
+          onDoubleTap: (cx, cy, pointerType) => this.handlePointerTap(cx, cy, true, pointerType),
           onLongPress: (cx, cy) => this.handlePointerContext(cx, cy),
           onContextMenu: (cx, cy) => this.handlePointerContext(cx, cy),
+          onHover: (cx, cy) => this.handlePointerHover(cx, cy),
         },
       });
+      this.orbit.setViewport(this.widthCss, this.heightCss);
+      this.orbit.setLayoutRadius(this.layoutRadius);
     }
 
     return backend;
@@ -378,7 +391,8 @@ export class ConnectomeEngine {
     if (!this.dataset || !this.orbit) return;
     if (nodeIndex < 0 || nodeIndex >= this.dataset.buffers.nodeCount) return;
     const pos = getDisplayPositions(this.dataset);
-    this.orbit.flyTo(pos[nodeIndex * 3]!, pos[nodeIndex * 3 + 1]!, pos[nodeIndex * 3 + 2]!, dist);
+    const scaled = dist * Math.max(0.25, this.layoutRadius / 260);
+    this.orbit.flyTo(pos[nodeIndex * 3]!, pos[nodeIndex * 3 + 1]!, pos[nodeIndex * 3 + 2]!, scaled);
   }
 
   /**
@@ -389,7 +403,7 @@ export class ConnectomeEngine {
     this.cameraTouchedByUser = false;
     this.initialSettledFramed = true;
     if (radius === undefined && this.frameAllNodes({ animate: true })) return;
-    this.orbit?.reset(radius ?? 260);
+    this.orbit?.reset(radius ?? this.layoutRadius);
   }
 
   public setSafeFrameMargins(margins: Partial<SafeFrameMargins>): void {
@@ -435,6 +449,11 @@ export class ConnectomeEngine {
         }) ?? frame
       : frame;
     this.lastSafeFrame = finalFrame;
+    this.layoutRadius = Math.max(1, finalFrame.radius);
+    this.orbit.setLayoutRadius(this.layoutRadius);
+    if (this.renderer instanceof WebGL2RendererBackend) {
+      this.renderer.setLayoutRadius(this.layoutRadius);
+    }
     const [tx, ty, tz] = finalFrame.target;
     if (options.animate) this.orbit.frameTo(tx, ty, tz, finalFrame.distance);
     else this.orbit.snapTo(tx, ty, tz, finalFrame.distance);
@@ -570,6 +589,9 @@ export class ConnectomeEngine {
     this.renderer = renderer;
     this.activeBackend = renderer.kind;
     this.renderer.resize(this.widthCss, this.heightCss, this.dpr);
+    if (this.renderer instanceof WebGL2RendererBackend) {
+      this.renderer.setLayoutRadius(this.layoutRadius);
+    }
     if (this.dataset) {
       this.renderer.uploadDataset(this.dataset);
     }
@@ -591,22 +613,46 @@ export class ConnectomeEngine {
 
   public resize(explicitWidth?: number, explicitHeight?: number): void {
     if (this.disposed) return;
+    this.pendingResizeW = explicitWidth;
+    this.pendingResizeH = explicitHeight;
+    if (this.loopRunning) {
+      this.pendingResize = true;
+      return;
+    }
+    this.applyResize(explicitWidth, explicitHeight);
+  }
+
+  private applyResize(explicitWidth?: number, explicitHeight?: number): void {
+    if (this.disposed) return;
 
     const width = Math.max(1, Math.floor(explicitWidth ?? this.container.clientWidth));
     const height = Math.max(1, Math.floor(explicitHeight ?? this.container.clientHeight));
     const rawDpr = this.getRawDpr();
     const maxDpr = this.theme.baseDpr ?? 1.25;
     const dpr = Math.min(rawDpr, maxDpr) * this.dynamicScaleFactor;
+    const pixelW = Math.max(1, Math.floor(width * dpr));
+    const pixelH = Math.max(1, Math.floor(height * dpr));
+
+    const sizeChanged =
+      width !== this.widthCss ||
+      height !== this.heightCss ||
+      dpr !== this.dpr ||
+      this.canvas.width !== pixelW ||
+      this.canvas.height !== pixelH;
+    if (!sizeChanged) return;
 
     this.widthCss = width;
     this.heightCss = height;
     this.dpr = dpr;
 
-    this.canvas.width = Math.max(1, Math.floor(width * dpr));
-    this.canvas.height = Math.max(1, Math.floor(height * dpr));
-    this.canvas.style.width = `${width}px`;
-    this.canvas.style.height = `${height}px`;
+    if (this.canvas.width !== pixelW) this.canvas.width = pixelW;
+    if (this.canvas.height !== pixelH) this.canvas.height = pixelH;
+    const cssW = `${width}px`;
+    const cssH = `${height}px`;
+    if (this.canvas.style.width !== cssW) this.canvas.style.width = cssW;
+    if (this.canvas.style.height !== cssH) this.canvas.style.height = cssH;
 
+    this.orbit?.setViewport(width, height);
     this.renderer?.resize(width, height, dpr);
     this.labels?.resize(width, height, rawDpr);
   }
@@ -746,6 +792,11 @@ export class ConnectomeEngine {
     const dtSec = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameMs) * 0.001));
     this.lastFrameMs = nowMs;
 
+    if (this.pendingResize) {
+      this.pendingResize = false;
+      this.applyResize(this.pendingResizeW, this.pendingResizeH);
+    }
+
     // Pausar render cuando la pestaña/vista no está visible (ahorro de batería en iOS)
     const isHidden = typeof document !== 'undefined' && document.hidden;
     if (!isHidden && this.widthCss > 0 && this.heightCss > 0) {
@@ -765,6 +816,7 @@ export class ConnectomeEngine {
           this.filters,
           this.renderer.getViewProjectionMatrix(),
           nowMs,
+          this.layoutRadius,
         );
       }
 
@@ -782,10 +834,15 @@ export class ConnectomeEngine {
     this.scheduleNextFrame();
   };
 
-  private handlePointerTap(clientX: number, clientY: number, isDoubleTap: boolean): void {
-    if (!this.dataset || !(this.renderer instanceof WebGL2RendererBackend)) return;
+  private pickAtClient(
+    clientX: number,
+    clientY: number,
+    pointerType?: string,
+    tolerancePx?: number,
+  ): number {
+    if (!this.dataset || !(this.renderer instanceof WebGL2RendererBackend)) return -1;
     const rect = this.canvas.getBoundingClientRect();
-    const hit = pickNodeAtScreen(
+    return pickNodeAtScreen(
       this.dataset,
       this.renderer.getViewProjectionMatrix(),
       rect.width,
@@ -794,7 +851,33 @@ export class ConnectomeEngine {
       clientY - rect.top,
       this.theme,
       this.filters,
+      tolerancePx,
+      {
+        fovDeg: this.camera.fovDeg,
+        sphereStyle: this.theme.sphereStyle ?? 1,
+        hubHierarchy: this.theme.hubHierarchy ?? 0.60,
+        pointerKind: pointerType === 'touch' ? 'touch' : 'mouse',
+        cameraPosition: this.camera.position,
+      },
     );
+  }
+
+  private handlePointerHover(clientX: number, clientY: number): void {
+    const now = performance.now();
+    if (now - this.lastHoverMs < 32) return;
+    this.lastHoverMs = now;
+    const hit = this.pickAtClient(clientX, clientY, 'mouse');
+    this.orbit?.setHoverCursor(hit >= 0);
+  }
+
+  private handlePointerTap(
+    clientX: number,
+    clientY: number,
+    isDoubleTap: boolean,
+    pointerType?: string,
+  ): void {
+    if (!this.dataset || !(this.renderer instanceof WebGL2RendererBackend)) return;
+    const hit = this.pickAtClient(clientX, clientY, pointerType);
 
     if (hit < 0) {
       if (!isDoubleTap && this.filters.focusNodeIndex !== null) {
@@ -815,18 +898,7 @@ export class ConnectomeEngine {
 
   private handlePointerContext(clientX: number, clientY: number): void {
     if (!this.dataset || !(this.renderer instanceof WebGL2RendererBackend)) return;
-    const rect = this.canvas.getBoundingClientRect();
-    const hit = pickNodeAtScreen(
-      this.dataset,
-      this.renderer.getViewProjectionMatrix(),
-      rect.width,
-      rect.height,
-      clientX - rect.left,
-      clientY - rect.top,
-      this.theme,
-      this.filters,
-      14,
-    );
+    const hit = this.pickAtClient(clientX, clientY, 'mouse', 8);
     if (hit < 0) return;
     const node = this.dataset.nodes[hit];
     if (!node) return;

@@ -163,6 +163,7 @@ export class ConnectomeGraphView extends ItemView {
     this.engine = new ConnectomeEngine({
       container: stageEl,
       preferredBackend: 'webgl2',
+      iosLeftEdgeGuardPx: Platform.isIosApp ? 20 : 0,
       theme: {
         sphereStyle: settings.sphereStyle,
         nodeSizeScale: settings.nodeSizeScale,

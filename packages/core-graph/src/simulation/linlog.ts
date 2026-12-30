@@ -64,8 +64,9 @@ export interface StepPhysicsResult {
  */
 const MAX_ORBITAL_ZONES = 16;
 const GOLDEN_ANGLE_ORBIT = Math.PI * (3 - Math.sqrt(5));
-const LAYOUT_SHELL_MIN = 52;
-const LAYOUT_SHELL_MAX = 112;
+/** Radio envolvente de referencia para un grafo de ~4 000 nodos. */
+const LAYOUT_BOUND_REF_NODES = 4000;
+const LAYOUT_BOUND_REF_RADIUS = 360;
 const zoneDirX = new Float32Array(MAX_ORBITAL_ZONES);
 const zoneDirY = new Float32Array(MAX_ORBITAL_ZONES);
 const zoneDirZ = new Float32Array(MAX_ORBITAL_ZONES);
@@ -73,16 +74,76 @@ const zoneFibX = new Float32Array(MAX_ORBITAL_ZONES);
 const zoneFibY = new Float32Array(MAX_ORBITAL_ZONES);
 const zoneFibZ = new Float32Array(MAX_ORBITAL_ZONES);
 const zoneWeight = new Float32Array(MAX_ORBITAL_ZONES);
+const zoneCount = new Float32Array(MAX_ORBITAL_ZONES);
 const zoneOrder = new Int32Array(MAX_ORBITAL_ZONES);
 const zoneTargetX = new Float32Array(MAX_ORBITAL_ZONES);
 const zoneTargetY = new Float32Array(MAX_ORBITAL_ZONES);
 const zoneTargetZ = new Float32Array(MAX_ORBITAL_ZONES);
 
 /**
+ * Radio intra-comunidad esperado a partir del tamaño (miembros o masa).
+ * Escala con √n para conservar volumen esférico al combinar fuerzas L1/L0.
+ */
+export function expectedCommunityRadius(memberCount: number): number {
+  const n = Math.max(1, memberCount);
+  return 10.0 + 2.55 * Math.sqrt(n);
+}
+
+/**
+ * Radio envolvente determinista del layout a partir de nodos y comunidades.
+ * ~360 u para ~4 000 nodos; escala suave con n^(1/3) y con el número de zonas.
+ */
+export function computeLayoutBoundingRadius(nodeCount: number, communityCount: number): number {
+  const n = Math.max(1, nodeCount);
+  const k = Math.max(1, Math.min(MAX_ORBITAL_ZONES - 1, communityCount));
+  const nScale = Math.pow(n / LAYOUT_BOUND_REF_NODES, 1 / 3);
+  const kScale = Math.pow(k / 7, 0.35);
+  const radius = LAYOUT_BOUND_REF_RADIUS * nScale * kScale;
+  return Math.max(96, Math.min(720, radius));
+}
+
+/** Factor de cuerda mínima aproximado entre K puntos de Fibonacci sobre la esfera. */
+function fibonacciMinChordFactor(communityCount: number): number {
+  const k = Math.max(1, communityCount);
+  if (k <= 1) return 2;
+  const ang = Math.min(Math.PI, 2.35 / Math.sqrt(k));
+  return Math.max(0.35, 2 * Math.sin(ang * 0.5));
+}
+
+/**
+ * Radio de cáscara orbital: comunidades separadas por la suma de radios esperados
+ * y acotado para que el envolvente quede cerca de `computeLayoutBoundingRadius`.
+ * Determinista; no persigue `meanCentR` tick a tick.
+ */
+export function computeOrbitalShellRadius(
+  nodeCount: number,
+  communityCount: number,
+  communitySizes?: Float32Array,
+): number {
+  const k = Math.max(1, Math.min(MAX_ORBITAL_ZONES - 1, communityCount));
+  const bound = computeLayoutBoundingRadius(nodeCount, k);
+  let maxCommR = expectedCommunityRadius(nodeCount / k);
+  let sizeSum = 0;
+  if (communitySizes) {
+    maxCommR = 0;
+    for (let c = 0; c < k; c++) {
+      const sz = Math.max(1, communitySizes[c] ?? 1);
+      sizeSum += sz;
+      maxCommR = Math.max(maxCommR, expectedCommunityRadius(sz));
+    }
+    if (sizeSum <= 0) maxCommR = expectedCommunityRadius(nodeCount / k);
+  }
+  const packingShell = (2 * maxCommR + 8) / fibonacciMinChordFactor(k);
+  const boundShell = Math.max(maxCommR * 1.35, bound - maxCommR);
+  return Math.max(packingShell, boundShell);
+}
+
+/**
  * Calcula metas orbitales 3D para cada comunidad L1 cuando `kTax > 0`.
- * La cáscara usa una escala de layout acotada (no persigue `1.65 * meanCentR`)
- * y mezcla la dirección actual con una espiral de Fibonacci 3D determinista
- * ordenada por peso e ID, de modo que 3+ megaclusters ocupen X, Y y Z.
+ * La cáscara usa un radio determinista derivado del tamaño del grafo
+ * (nodos + comunidades; nunca `1.65 * meanCentR` recursivo) y mezcla la
+ * dirección actual con una espiral de Fibonacci 3D determinista ordenada
+ * por peso e ID, de modo que 3+ megaclusters ocupen X, Y y Z.
  * Zero-GC sobre buffers de módulo.
  */
 export function computeOrbitalZoneTargets(
@@ -94,17 +155,19 @@ export function computeOrbitalZoneTargets(
   outY: Float32Array = zoneTargetY,
   outZ: Float32Array = zoneTargetZ,
   communityWeights?: Float32Array,
+  nodeCount?: number,
+  communitySizes?: Float32Array,
 ): void {
   const K = Math.min(MAX_ORBITAL_ZONES - 1, Math.max(0, countL1));
   if (K === 0) return;
 
   const [vcX, vcY, vcZ] = vaultCenter;
-  let rSum = 0;
-  let active = 0;
   const kNorm = Math.min(1.0, kTax / 0.12);
 
+  let weightSum = 0;
   for (let c = 0; c < K; c++) {
     zoneWeight[c] = communityWeights && c < communityWeights.length ? communityWeights[c]! : 1;
+    weightSum += zoneWeight[c]!;
     zoneOrder[c] = c;
   }
   for (let i = 1; i < K; i++) {
@@ -146,8 +209,6 @@ export function computeOrbitalZoneTargets(
       dirX = dx / len;
       dirY = dy / len;
       dirZ = dz / len;
-      rSum += len;
-      active++;
     } else {
       dirX = zoneFibX[c]!;
       dirY = zoneFibY[c]!;
@@ -171,8 +232,12 @@ export function computeOrbitalZoneTargets(
     zoneDirZ[c] = nz;
   }
 
-  const rawScale = active > 0 ? rSum / active : 64;
-  const targetShellR = Math.min(LAYOUT_SHELL_MAX, Math.max(LAYOUT_SHELL_MIN, rawScale));
+  const inferredNodes =
+    nodeCount !== undefined && nodeCount > 0
+      ? nodeCount
+      : Math.max(K * 48, Math.round(weightSum > 0 ? weightSum : K * 48));
+  const sizeSrc = communitySizes ?? communityWeights;
+  const targetShellR = computeOrbitalShellRadius(inferredNodes, K, sizeSrc);
   const orbitalBlend = 0.16 + 0.52 * kNorm;
 
   for (let c = 0; c < K; c++) {
@@ -290,12 +355,27 @@ export function stepLinLogPhysics(st: LinLogSimulationState): StepPhysicsResult 
 
   if (kTax > 0 && st.countL1 > 0) {
     zoneWeight.fill(0);
+    zoneCount.fill(0);
     for (let i = 0; i < nodeCount; i++) {
       if (((nodeFlags[i] ?? 0) & NodeFlag.FUTURE) !== 0) continue;
       const c = clusterL1[i]!;
-      if (c < MAX_ORBITAL_ZONES - 1) zoneWeight[c] = zoneWeight[c]! + masses[i]!;
+      if (c < MAX_ORBITAL_ZONES - 1) {
+        zoneWeight[c] = zoneWeight[c]! + masses[i]!;
+        zoneCount[c] = zoneCount[c]! + 1;
+      }
     }
-    computeOrbitalZoneTargets(st.countL1, centroidsL1, st.vaultCenter, kTax, zoneTargetX, zoneTargetY, zoneTargetZ, zoneWeight);
+    computeOrbitalZoneTargets(
+      st.countL1,
+      centroidsL1,
+      st.vaultCenter,
+      kTax,
+      zoneTargetX,
+      zoneTargetY,
+      zoneTargetZ,
+      zoneWeight,
+      realCount,
+      zoneCount,
+    );
   }
 
   let totalSwing = 0;
@@ -338,7 +418,7 @@ export function stepLinLogPhysics(st: LinLogSimulationState): StepPhysicsResult 
 
         // Cáscara local suave: conserva volumen esférico intra-comunidad sin estirar el rayo radial.
         const kNormLocal = Math.min(1.0, kTax / 0.12);
-        const localShell = 16.0 + 7.5 * Math.min(3.0, Math.log1p(Math.max(1, zoneWeight[c]!)));
+        const localShell = expectedCommunityRadius(Math.max(1, zoneCount[c]!));
         if (dist > 1e-4) {
           const radialErr = dist - localShell;
           const shellGain = kTax * (0.18 + 0.28 * kNormLocal);

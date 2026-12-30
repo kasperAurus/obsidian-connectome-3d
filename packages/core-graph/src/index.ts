@@ -106,7 +106,10 @@ export {
   type LeafOrbitResult,
 } from './simulation/leaf-orbits';
 export {
+  computeLayoutBoundingRadius,
+  computeOrbitalShellRadius,
   computeOrbitalZoneTargets,
+  expectedCommunityRadius,
   stepLinLogPhysics,
   type LinLogSimulationState,
   type StepPhysicsResult,
@@ -244,10 +247,24 @@ export {
 // Interacción: cámara interna, picking, pathfinder CSR, lentes, ROI, búsqueda y migas de pan
 export {
   InternalOrbitController,
+  normalizeWheelDelta,
+  panWorldPerPixel,
+  worldPointOnTargetPlane,
+  layoutScaleFromRadius,
+  REFERENCE_LAYOUT_RADIUS,
+  DOLLY_THROUGH_RADIUS,
+  DEFAULT_FLY_TO_DIST,
   type OrbitControllerCallbacks,
   type OrbitControllerOptions,
 } from './interaction/camera';
-export { pickNodeAtScreen } from './interaction/picking';
+export {
+  pickNodeAtScreen,
+  shaderPointDiameterPx,
+  shaderHubRadiusPx,
+  PICK_TOLERANCE_MOUSE_PX,
+  PICK_TOLERANCE_TOUCH_PX,
+  type PickNodeOptions,
+} from './interaction/picking';
 export {
   ensureDatasetCsr,
   findShortestPathCSR,
