@@ -120,7 +120,7 @@ export function worldPointOnTargetPlane(
 /**
  * Controlador de navegación 3D interna optimizado para iOS (`WKWebView`) y escritorio:
  * - Órbita suave con inercia, pan con 2 dedos / Shift+arrastre / clic derecho
- * - Pinch-zoom y rueda anclados al cursor / punto medio, con **Dolly-Through**
+ * - Pinch-zoom y rueda hacia el pivote de órbita (el sistema gira como un conjunto), con **Dolly-Through**
  * - `flyTo()` con easing cúbico
  * - Teclado `WASD` + `Q`/`E` acotado al foco del contenedor (sin secuestrar `window`)
  * - Guardia de borde izquierdo en táctil (`iosLeftEdgeGuardPx`) solo si el host la activa
@@ -142,7 +142,6 @@ export class InternalOrbitController {
   private targetRadius: number;
   private fovDeg: number;
   private layoutRadius = REFERENCE_LAYOUT_RADIUS;
-  private viewportCssWidth = 1;
   private viewportCssHeight = 1;
 
   private readonly target = new Float32Array([0, 0, 0]);
@@ -151,7 +150,6 @@ export class InternalOrbitController {
   private readonly forward = new Float32Array([0, 0, -1]);
   private readonly right = new Float32Array([1, 0, 0]);
   private readonly up = new Float32Array([0, 1, 0]);
-  private readonly anchorScratch = new Float32Array(3);
 
   private readonly pointers = new Map<number, PointerTrack>();
   private readonly keysDown = new Set<string>();
@@ -200,6 +198,17 @@ export class InternalOrbitController {
     return this.radius;
   }
 
+  public getTargetRadius(): number {
+    return this.targetRadius;
+  }
+
+  /** Copia el pivote de órbita deseado. El zoom de rueda/pinch no lo desplaza. */
+  public copyDesiredTarget(out: Float32Array): void {
+    out[0] = this.desiredTarget[0]!;
+    out[1] = this.desiredTarget[1]!;
+    out[2] = this.desiredTarget[2]!;
+  }
+
   public getLayoutRadius(): number {
     return this.layoutRadius;
   }
@@ -212,8 +221,7 @@ export class InternalOrbitController {
     this.setCursor(hoveringSelectable ? 'pointer' : 'grab');
   }
 
-  public setViewport(widthCss: number, heightCss: number): void {
-    this.viewportCssWidth = Math.max(1, widthCss);
+  public setViewport(_widthCss: number, heightCss: number): void {
     this.viewportCssHeight = Math.max(1, heightCss);
   }
 
@@ -275,13 +283,12 @@ export class InternalOrbitController {
 
   /**
    * Zoom con Dolly-Through: al acercarse más allá del umbral escalado, empuja el pivote
-   * hacia adelante. Si hay ancla de puntero, desplaza `desiredTarget` para que el punto
-   * de mundo bajo el cursor permanezca fijo.
+   * hacia adelante. Fuera de ese umbral el zoom escala el radio hacia el pivote actual
+   * sin desplazar `desiredTarget`, de modo que orbitar rota el sistema como un conjunto.
    */
-  public applyZoom(scaleFactor: number, anchorClientX?: number, anchorClientY?: number): void {
+  public applyZoom(scaleFactor: number): void {
     this.flyAnim = null;
     this.refreshBasisFromDesired();
-    const prevRadius = this.targetRadius;
     const dollyGate = DOLLY_THROUGH_RADIUS * layoutScaleFromRadius(this.layoutRadius);
     if (scaleFactor < 1 && this.targetRadius < dollyGate) {
       const push = (1 - scaleFactor) * Math.max(2.2 * layoutScaleFromRadius(this.layoutRadius), this.targetRadius * 1.45);
@@ -297,10 +304,6 @@ export class InternalOrbitController {
         this.minDistance,
         Math.min(this.maxDistance, this.targetRadius * scaleFactor),
       );
-    }
-    const actualScale = this.targetRadius / Math.max(1e-6, prevRadius);
-    if (anchorClientX !== undefined && anchorClientY !== undefined) {
-      this.anchorZoomToClient(anchorClientX, anchorClientY, actualScale);
     }
     this.markMoving();
   }
@@ -429,8 +432,7 @@ export class InternalOrbitController {
 
   private syncViewportFromElement(): void {
     const rect = this.element.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
-      this.viewportCssWidth = rect.width;
+    if (rect.height > 0) {
       this.viewportCssHeight = rect.height;
     }
   }
@@ -493,41 +495,6 @@ export class InternalOrbitController {
     this.up[0] = -rz * this.forward[1]!;
     this.up[1] = rz * this.forward[0]! - rx * this.forward[2]!;
     this.up[2] = rx * this.forward[1]!;
-  }
-
-  private anchorZoomToClient(clientX: number, clientY: number, actualScaleFactor: number): void {
-    this.syncViewportFromElement();
-    const rect = this.element.getBoundingClientRect();
-    const localX = clientX - rect.left;
-    const localY = clientY - rect.top;
-    const ok = worldPointOnTargetPlane(
-      this.eye[0]!,
-      this.eye[1]!,
-      this.eye[2]!,
-      this.desiredTarget[0]!,
-      this.desiredTarget[1]!,
-      this.desiredTarget[2]!,
-      this.forward[0]!,
-      this.forward[1]!,
-      this.forward[2]!,
-      this.right[0]!,
-      this.right[1]!,
-      this.right[2]!,
-      this.up[0]!,
-      this.up[1]!,
-      this.up[2]!,
-      this.fovDeg,
-      this.viewportCssWidth,
-      this.viewportCssHeight,
-      localX,
-      localY,
-      this.anchorScratch,
-    );
-    if (!ok) return;
-    const k = 1 - actualScaleFactor;
-    this.desiredTarget[0] = this.desiredTarget[0]! + (this.anchorScratch[0]! - this.desiredTarget[0]!) * k;
-    this.desiredTarget[1] = this.desiredTarget[1]! + (this.anchorScratch[1]! - this.desiredTarget[1]!) * k;
-    this.desiredTarget[2] = this.desiredTarget[2]! + (this.anchorScratch[2]! - this.desiredTarget[2]!) * k;
   }
 
   private reinitPinchBaseline(): void {
@@ -625,7 +592,7 @@ export class InternalOrbitController {
       const midX = (a.x + b.x) * 0.5;
       const midY = (a.y + b.y) * 0.5;
       if (this.pinchDist > 1) {
-        this.applyZoom(this.pinchDist / Math.max(10, d), midX, midY);
+        this.applyZoom(this.pinchDist / Math.max(10, d));
       }
       this.pan(midX - this.pinchMidX, midY - this.pinchMidY);
       this.pinchDist = d;
@@ -701,7 +668,7 @@ export class InternalOrbitController {
     e.preventDefault();
     this.syncViewportFromElement();
     const dy = normalizeWheelDelta(e.deltaY, e.deltaMode, this.viewportCssHeight);
-    this.applyZoom(Math.exp(dy * 0.00125), e.clientX, e.clientY);
+    this.applyZoom(Math.exp(dy * 0.00125));
   };
 
   private readonly onContextMenu = (e: MouseEvent): void => {

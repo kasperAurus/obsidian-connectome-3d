@@ -58,6 +58,8 @@ export function allocateSimulationBuffers(
     edgeRelType: new Uint8Array(edgeCount),
     edgeBundleDensity: new Float32Array(edgeCount).fill(1),
     edgeFiberClass: new Float32Array(edgeCount),
+    nodeHopDist: new Uint8Array(nodeCount),
+    edgeHopPacked: new Float32Array(edgeCount),
     edgeControlPoints: new Float32Array(edgeCount * 3),
     edgeControlPoints2: new Float32Array(edgeCount * 3),
     edgeFocusState,

@@ -170,13 +170,33 @@ export {
   visiblePriorityPrefix,
   bundleDensityFactor,
   computeBundleDensityFactors,
+  computeHubHopDistances,
+  packEdgeHopAttrib,
+  fillEdgeHopAttribs,
   geometricLodSegments,
   MACRO_CAM_DIST,
   MACRO_THIN_FAR,
   LEAF_EDGE_META_BIT,
+  HUB_HOP_CAP,
+  HUB_HOP_UNREACHED,
   type EdgePriorityInput,
   type ThinningQuery,
 } from './renderer/edge-priority';
+export {
+  AMBIENT_DUST_COUNT,
+  AMBIENT_DUST_MAX,
+  AMBIENT_NEBULA_MAX,
+  DEFAULT_AMBIENT_VOID,
+  buildAmbientDust,
+  buildAmbientNebulae,
+  packNebulaInstances,
+  AMBIENT_DUST_VERTEX_SHADER,
+  AMBIENT_DUST_FRAGMENT_SHADER,
+  AMBIENT_NEBULA_VERTEX_SHADER,
+  AMBIENT_NEBULA_FRAGMENT_SHADER,
+  type AmbientDustBuffers,
+  type AmbientNebula,
+} from './renderer/ambient';
 export {
   EdgeRelType,
   predicateToRelType,
@@ -195,7 +215,16 @@ export {
 } from './renderer/ribbon-aa';
 export {
   SemanticLabelOverlay,
+  SpatialHashGrid,
+  LABEL_ORBIT_SLOTS,
+  relativeLuminanceSrgb,
+  apcaContrast,
+  pickLabelInk,
+  pickOrbitalSlot,
   type SemanticZoomTier,
+  type PlacedRect,
+  type LabelInk,
+  type SlotPick,
 } from './renderer/labels2d';
 
 export {

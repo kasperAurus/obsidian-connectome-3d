@@ -187,6 +187,7 @@ export class ConnectomeGraphView extends ItemView {
         holoRings: settings.holoRings ?? 0.50,
         depthAttenuation: settings.depthAttenuation ?? 0.45,
         bloom: settings.bloom ?? 0.40,
+        ambientVoid: settings.ambientVoid ?? 0.38,
         bloomThreshold: settings.bloomThreshold ?? 0.85,
         hdrExposure: 1.08,
         toneMapper: settings.toneMapper ?? 'peak',
@@ -1705,6 +1706,10 @@ export class ConnectomeGraphView extends ItemView {
     addSlider(blkFibers, 'Bloom selectivo', 0.0, 1.0, 0.01, settings.bloom ?? 0.40, (v) => v.toFixed(2), (bloom) => {
       this.engine?.updateTheme({ bloom });
       this.queueSaveSettings({ bloom });
+    });
+    addSlider(blkFibers, 'Vacío vivo', 0.0, 1.0, 0.01, settings.ambientVoid ?? 0.38, (v) => v.toFixed(2), (ambientVoid) => {
+      this.engine?.updateTheme({ ambientVoid });
+      this.queueSaveSettings({ ambientVoid });
     });
     const agxBtn = blkFibers.createEl('button', {
       cls: 'c3d-seg-btn c3d-mt-sm' + ((settings.toneMapper ?? 'peak') === 'agx' ? ' is-active' : ''),

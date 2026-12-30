@@ -102,6 +102,7 @@ class SandboxApp {
         holoRings: this.prefs.holoRings,
         depthAttenuation: this.prefs.depthAttenuation,
         bloom: this.prefs.bloom,
+        ambientVoid: this.prefs.ambientVoid,
         toneMapper: this.prefs.toneMapper,
         hdrExposure: 1.08,
         edgeWidth: this.prefs.edgeWidth,
@@ -571,6 +572,7 @@ class SandboxApp {
     setSlider('ctrl-holo-rings', 'val-holo-rings', p.holoRings, p.holoRings.toFixed(2));
     setSlider('ctrl-depth-atten', 'val-depth-atten', p.depthAttenuation, p.depthAttenuation.toFixed(2));
     setSlider('ctrl-bloom', 'val-bloom', p.bloom, p.bloom.toFixed(2));
+    setSlider('ctrl-ambient', 'val-ambient', p.ambientVoid, p.ambientVoid.toFixed(2));
     setSlider('ctrl-edge-width', 'val-edge-width', p.edgeWidth, `${p.edgeWidth.toFixed(2)}×`);
     setSlider('ctrl-fog', 'val-fog', p.fogDensity, p.fogDensity.toFixed(2));
     const budgetPct = Math.round(p.edgeBudget * 100);
@@ -627,6 +629,7 @@ class SandboxApp {
       holoRings: def.holoRings,
       depthAttenuation: def.depthAttenuation,
       bloom: def.bloom,
+      ambientVoid: def.ambientVoid,
       toneMapper: def.toneMapper,
       hdrExposure: 1.08,
       edgeWidth: def.edgeWidth,
@@ -989,6 +992,7 @@ class SandboxApp {
     bindSimSlider('ctrl-holo-rings', 'val-holo-rings', (holoRings) => { this.engine.updateTheme({ holoRings }); this.persistPrefsPatch({ holoRings }); }, (v) => v.toFixed(2));
     bindSimSlider('ctrl-depth-atten', 'val-depth-atten', (depthAttenuation) => { this.engine.updateTheme({ depthAttenuation }); this.persistPrefsPatch({ depthAttenuation }); }, (v) => v.toFixed(2));
     bindSimSlider('ctrl-bloom', 'val-bloom', (bloom) => { this.engine.updateTheme({ bloom }); this.persistPrefsPatch({ bloom }); }, (v) => v.toFixed(2));
+    bindSimSlider('ctrl-ambient', 'val-ambient', (ambientVoid) => { this.engine.updateTheme({ ambientVoid }); this.persistPrefsPatch({ ambientVoid }); }, (v) => v.toFixed(2));
     bindSimSlider('ctrl-edge-width', 'val-edge-width', (edgeWidth) => { this.engine.updateTheme({ edgeWidth }); this.persistPrefsPatch({ edgeWidth }); }, (v) => `${v.toFixed(2)}×`);
     bindSimSlider('ctrl-fog', 'val-fog', (fogDensity) => { this.engine.updateTheme({ fogDensity }); this.persistPrefsPatch({ fogDensity }); }, (v) => v.toFixed(2));
     bindSimSlider('ctrl-budget', 'val-budget', (pct) => { const edgeBudget = pct / 100; this.engine.updateFilters({ edgeBudget }); this.persistPrefsPatch({ edgeBudget }); }, (v) => `${Math.round(v)}%`);

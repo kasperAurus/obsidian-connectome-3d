@@ -252,6 +252,91 @@ export function geometricLodSegments(
   return 24;
 }
 
+export const HUB_HOP_CAP = 8;
+export const HUB_HOP_UNREACHED = 255;
+
+/**
+ * BFS multi-fuente desde hubs (o los nodos de mayor grado si no hay hubs).
+ * Determinista, O(V+E), hops acotados a `HUB_HOP_CAP`.
+ */
+export function computeHubHopDistances(
+  nodeCount: number,
+  csr: CsrAdjacency,
+  nodeFlags: Uint8Array,
+  degrees: Uint32Array,
+  outHop: Uint8Array,
+  maxHops = HUB_HOP_CAP,
+): void {
+  const N = nodeCount;
+  outHop.fill(HUB_HOP_UNREACHED);
+  if (N === 0) return;
+
+  const seeds: number[] = [];
+  for (let i = 0; i < N; i++) {
+    if (((nodeFlags[i] ?? 0) & NodeFlag.HUB) !== 0) seeds.push(i);
+  }
+  if (seeds.length === 0) {
+    let best = 0;
+    let bestDeg = -1;
+    for (let i = 0; i < N; i++) {
+      const d = degrees[i] ?? 0;
+      if (d > bestDeg || (d === bestDeg && i < best)) {
+        bestDeg = d;
+        best = i;
+      }
+    }
+    seeds.push(best);
+  }
+  seeds.sort((a, b) => a - b);
+
+  const queue = new Uint32Array(N);
+  let qh = 0;
+  let qt = 0;
+  for (let s = 0; s < seeds.length; s++) {
+    const i = seeds[s]!;
+    if (outHop[i] === 0) continue;
+    outHop[i] = 0;
+    queue[qt++] = i;
+  }
+
+  const cap = Math.max(1, Math.min(16, maxHops | 0));
+  while (qh < qt) {
+    const u = queue[qh++]!;
+    const hu = outHop[u]!;
+    if (hu >= cap) continue;
+    const begin = csr.offsets[u] ?? 0;
+    const end = csr.offsets[u + 1] ?? begin;
+    for (let k = begin; k < end; k++) {
+      const v = csr.neighbors[k]!;
+      if (v >= N) continue;
+      if (outHop[v]! <= hu + 1) continue;
+      outHop[v] = hu + 1;
+      queue[qt++] = v;
+    }
+  }
+}
+
+/** Empaqueta hops de extremos: `hopSrc + hopDst * 0.1` (hops 0–8). */
+export function packEdgeHopAttrib(hopSrc: number, hopDst: number): number {
+  const hs = hopSrc >= HUB_HOP_UNREACHED ? HUB_HOP_CAP : Math.min(HUB_HOP_CAP, hopSrc);
+  const hd = hopDst >= HUB_HOP_UNREACHED ? HUB_HOP_CAP : Math.min(HUB_HOP_CAP, hopDst);
+  return hs + hd * 0.1;
+}
+
+export function fillEdgeHopAttribs(
+  edgeCount: number,
+  edgeSources: Uint32Array,
+  edgeTargets: Uint32Array,
+  nodeHop: Uint8Array,
+  outPacked: Float32Array,
+): void {
+  for (let e = 0; e < edgeCount; e++) {
+    const u = edgeSources[e]!;
+    const v = edgeTargets[e]!;
+    outPacked[e] = packEdgeHopAttrib(nodeHop[u] ?? HUB_HOP_UNREACHED, nodeHop[v] ?? HUB_HOP_UNREACHED);
+  }
+}
+
 export function copyEdgeP0P1(
   order: Uint32Array,
   sources: Uint32Array,
