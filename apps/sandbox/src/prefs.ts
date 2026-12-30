@@ -4,6 +4,7 @@ import {
   DEFAULT_TOPOLOGY_CONFIG,
   type ColorPaletteMode,
   type SphereStyle,
+  type ToneMapperId,
   type VisualThemeId,
 } from '@core-graph';
 
@@ -37,6 +38,7 @@ export interface SandboxPrefs {
   holoRings: number;
   depthAttenuation: number;
   bloom: number;
+  toneMapper: ToneMapperId;
   edgeWidth: number;
   fogDensity: number;
   // Filtros / Toggles
@@ -91,6 +93,7 @@ export function getDefaultSandboxPrefs(): SandboxPrefs {
     holoRings: DEFAULT_THEME_CONFIG.holoRings ?? 0.5,
     depthAttenuation: DEFAULT_THEME_CONFIG.depthAttenuation ?? 0.45,
     bloom: DEFAULT_THEME_CONFIG.bloom ?? 0.4,
+    toneMapper: DEFAULT_THEME_CONFIG.toneMapper ?? 'peak',
     edgeWidth: DEFAULT_THEME_CONFIG.edgeWidth ?? 1.18,
     fogDensity: DEFAULT_THEME_CONFIG.fogDensity ?? 0.49,
 
@@ -167,6 +170,7 @@ export function loadSandboxPrefs(storage: Pick<Storage, 'getItem'> | null = defa
       holoRings: clampNum(parsed.holoRings, 0.0, 1.0, def.holoRings),
       depthAttenuation: clampNum(parsed.depthAttenuation, 0.0, 1.0, def.depthAttenuation),
       bloom: clampNum(parsed.bloom, 0.0, 1.0, def.bloom),
+      toneMapper: parsed.toneMapper === 'agx' ? 'agx' : def.toneMapper,
       edgeWidth: clampNum(parsed.edgeWidth, 0.3, 2.2, def.edgeWidth),
       fogDensity: clampNum(parsed.fogDensity, 0.0, 0.9, def.fogDensity),
 

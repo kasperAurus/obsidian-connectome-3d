@@ -102,6 +102,8 @@ class SandboxApp {
         holoRings: this.prefs.holoRings,
         depthAttenuation: this.prefs.depthAttenuation,
         bloom: this.prefs.bloom,
+        toneMapper: this.prefs.toneMapper,
+        hdrExposure: 1.08,
         edgeWidth: this.prefs.edgeWidth,
         fogDensity: this.prefs.fogDensity,
         breathingAmplitude: this.prefs.breathing ? 0.24 : 0,
@@ -594,6 +596,7 @@ class SandboxApp {
     byId<HTMLButtonElement>('tgl-lod').classList.toggle('active', p.lodDebug);
     byId<HTMLButtonElement>('tgl-breath').classList.toggle('active', p.breathing);
     byId<HTMLButtonElement>('tgl-pulses').classList.toggle('active', p.showSynapticPulses);
+    byId<HTMLButtonElement>('tgl-agx').classList.toggle('active', p.toneMapper === 'agx');
   }
 
   private restoreDefaults(): void {
@@ -620,6 +623,8 @@ class SandboxApp {
       holoRings: def.holoRings,
       depthAttenuation: def.depthAttenuation,
       bloom: def.bloom,
+      toneMapper: def.toneMapper,
+      hdrExposure: 1.08,
       edgeWidth: def.edgeWidth,
       fogDensity: def.fogDensity,
       breathingAmplitude: def.breathing ? 0.24 : 0,
@@ -1004,6 +1009,12 @@ class SandboxApp {
       this.engine.updateFilters({ showSynapticPulses: next });
       this.persistPrefsPatch({ showSynapticPulses: next });
       (e.currentTarget as HTMLButtonElement).classList.toggle('active', next);
+    });
+    byId<HTMLButtonElement>('tgl-agx').addEventListener('click', (e) => {
+      const next = this.prefs.toneMapper === 'agx' ? 'peak' : 'agx';
+      this.engine.updateTheme({ toneMapper: next });
+      this.persistPrefsPatch({ toneMapper: next });
+      (e.currentTarget as HTMLButtonElement).classList.toggle('active', next === 'agx');
     });
 
     byId<HTMLButtonElement>('btn-restore-defaults').addEventListener('click', () => this.restoreDefaults());

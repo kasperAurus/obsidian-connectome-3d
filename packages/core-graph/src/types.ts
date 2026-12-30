@@ -25,6 +25,8 @@ export type VisualThemeId = 'obsidian' | 'cosmic' | 'metallic' | 'blackhole';
 
 export type ColorPaletteMode = 'cosmic' | 'metallic' | 'stellar' | 'oklch' | 'holo-neuronal' | 'sinapsis-bio';
 
+export type ToneMapperId = 'peak' | 'agx';
+
 export type LayoutMode = 'organic' | 'galactic';
 
 export type TagNodeMode = 'off' | 'classic' | 'selective';
@@ -165,6 +167,8 @@ export interface GraphSimulationBuffers {
   edgeTargets: Uint32Array;
   edgeWeights: Float32Array;
   edgeKindFlags: Uint8Array;
+  /** Predicado empaquetado (`relType` 0–15) para `aMeta.w` bits 8–11. 0 = ausente. */
+  edgeRelType: Uint8Array;
   edgeControlPoints: Float32Array;
   /** Segundo punto de control cúbico (`E * 3`). Ausente ⇒ render cuadrático clásico. */
   edgeControlPoints2?: Float32Array;
@@ -260,6 +264,8 @@ export interface GraphThemeConfig {
   visualTheme?: VisualThemeId;
   galaxiaEstelar?: boolean;
   hdrExposure?: number;
+  /** `'peak'` conserva la identidad neón 3C; `'agx'` activa AgX Punchy. */
+  toneMapper?: ToneMapperId;
   edgeWidth?: number;
   edgeHierarchy?: number;
   edgeColorVar?: number;
@@ -390,6 +396,8 @@ export interface ConnectomeEngineOptions {
   filters?: Partial<GraphFilterState>;
   initialCamera?: Partial<CameraState>;
   preferredBackend?: RenderBackendPreference;
+  /** Margen táctil izquierdo; solo Obsidian iOS debe pasar ~20. Fuera de iOS queda 0. */
+  iosLeftEdgeGuardPx?: number;
 }
 
 export interface IRendererBackend {
@@ -499,6 +507,7 @@ export const DEFAULT_THEME_CONFIG: GraphThemeConfig = {
   visualTheme: 'cosmic',
   galaxiaEstelar: false,
   hdrExposure: 1.08,
+  toneMapper: 'peak',
   edgeWidth: 1.18,
   edgeHierarchy: 0.72,
   edgeColorVar: 0.55,

@@ -70,14 +70,16 @@ export class SemanticLabelOverlay {
     filters: GraphFilterState,
     viewProj: Float32Array,
     nowMs: number,
+    layoutRadius = 260,
   ): SemanticZoomTier {
     const camDist = Math.hypot(
       camera.position[0] - camera.target[0],
       camera.position[1] - camera.target[1],
       camera.position[2] - camera.target[2],
     );
+    const lodScale = Math.max(0.25, layoutRadius / 260);
     const zoomTier: SemanticZoomTier =
-      camDist > 190 ? 'Macro' : camDist > 78 ? 'Meso' : 'Micro';
+      camDist > 190 * lodScale ? 'Macro' : camDist > 78 * lodScale ? 'Meso' : 'Micro';
     this.currentTier = zoomTier;
 
     if (!this.ctx || !dataset || !filters.showLabels) {
@@ -211,7 +213,7 @@ export class SemanticLabelOverlay {
         y - camera.position[1],
         z - camera.position[2],
       );
-      if (!isPath && !isSel && d > (zoomTier === 'Micro' ? 145 : zoomTier === 'Macro' ? 340 : 280)) continue;
+      if (!isPath && !isSel && d > (zoomTier === 'Micro' ? 145 : zoomTier === 'Macro' ? 340 : 280) * lodScale) continue;
 
       if (!projectWorldToScreen(viewProj, x, y, z, viewW, viewH, p)) continue;
       const sx = p[0]!;

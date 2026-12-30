@@ -1,4 +1,5 @@
 import type { RgbTuple } from '../types';
+import { linearChannelToSrgb } from '../visual/color';
 
 /**
  * Coloración perceptual en OKLCH ordenada circularmente por el vector de Fiedler
@@ -22,12 +23,11 @@ export function oklchToSrgb(L: number, C: number, hDeg: number): RgbTuple {
   const gLin = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
   const bLin = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
 
-  const toSrgb = (c: number): number => {
-    const cl = Math.max(0, Math.min(1, c));
-    return cl <= 0.0031308 ? 12.92 * cl : 1.055 * Math.pow(cl, 1 / 2.4) - 0.055;
-  };
-
-  return [toSrgb(rLin), toSrgb(gLin), toSrgb(bLin)];
+  return [
+    linearChannelToSrgb(Math.max(0, Math.min(1, rLin))),
+    linearChannelToSrgb(Math.max(0, Math.min(1, gLin))),
+    linearChannelToSrgb(Math.max(0, Math.min(1, bLin))),
+  ];
 }
 
 /**
