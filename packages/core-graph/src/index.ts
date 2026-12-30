@@ -43,7 +43,9 @@ export {
   type RealAndFullCsr,
 } from './simulation/weights';
 export {
+  DEFAULT_SIM_SEED,
   createDeterministicRng,
+  fillDeterministicSpherePositions,
   runLeidenSingleLevel,
   runHierarchicalLeiden,
   runRecursiveLeidenSplit,
@@ -73,6 +75,7 @@ export {
   type LeafOrbitResult,
 } from './simulation/leaf-orbits';
 export {
+  computeOrbitalZoneTargets,
   stepLinLogPhysics,
   type LinLogSimulationState,
   type StepPhysicsResult,

@@ -1,21 +1,30 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  DEFAULT_SIM_SEED,
   DEFAULT_THEME_CONFIG,
+  DEFAULT_TOPOLOGY_CONFIG,
   EDGE_FRAGMENT_SHADER,
   EDGE_VERTEX_SHADER,
+  EdgeKindFlag,
+  FlatOctreePool,
   HUB_FRAGMENT_SHADER,
   HUB_VERTEX_SHADER,
+  NodeFlag,
   POINTS_FRAGMENT_SHADER,
   POINTS_VERTEX_SHADER,
   TONEMAP_FRAGMENT_SHADER,
   bloomSoftKneeWeight,
+  buildCsrAndMasses,
   composeBloomedHdr,
+  computeHierarchicalEdgeBundling,
   computeMeanNodeCentroidDistance,
+  computeOrbitalZoneTargets,
   dampCubicControlPoints,
   depthAttenuationT,
   depthBrightnessFactor,
   evalCubicBezier,
+  fillDeterministicSpherePositions,
   getColorPalette,
   holoRingOpacity,
   hubCentrality,
@@ -26,11 +35,15 @@ import {
   resolveEffectivePaletteMode,
   resolveNoPastel,
   resolveThemePalette,
+  stepLinLogPhysics,
   tonemapPeak,
+  updateClusterCentroids,
   type ColorPaletteMode,
   type GraphThemeConfig,
+  type LinLogSimulationState,
   type RgbTuple,
 } from '../../packages/core-graph/src/index.ts';
+import { getDefaultSandboxPrefs, loadSandboxPrefs, saveSandboxPrefs } from '../../apps/sandbox/src/prefs.ts';
 
 function finite01(c: RgbTuple): boolean {
   return c.every((v) => Number.isFinite(v) && v >= 0 && v <= 1);
@@ -276,5 +289,221 @@ describe('Fase 3C · arcos cúbicos suaves anti-kinks', () => {
       if (deg > maxTurnDeg) maxTurnDeg = deg;
     }
     assert.ok(maxTurnDeg < 25, `ángulo máximo entre segmentos demasiado agudo: ${maxTurnDeg.toFixed(1)}°`);
+  });
+
+  it('soporta edgeCurvature hasta 2.60 en shader y edgeBundling en (1.0..1.60] más cohesivo sin NaN', () => {
+    assert.equal(EDGE_VERTEX_SHADER.includes('clamp(uCurvature, 0.0, 2.6)'), true);
+
+    const N = 8;
+    const pos = new Float32Array([
+      -45, -8, 0,  -42, 6, 2,  -38, -2, -4,  -40, 10, 3,
+       45, -6, 0,   42, 8, -2,  38,  4,  4,   40, -10, -3,
+    ]);
+    const flags = new Uint8Array(N);
+    const l1 = new Uint32Array([0, 0, 0, 0, 1, 1, 1, 1]);
+    const l0 = new Uint32Array([0, 0, 0, 0, 1, 1, 1, 1]);
+    const src = new Uint32Array([0, 1, 2, 3]);
+    const dst = new Uint32Array([4, 5, 6, 7]);
+    const w = new Float32Array([0.45, 0.42, 0.38, 0.40]);
+    const kf = new Uint8Array([EdgeKindFlag.EXPLICIT_LINK, EdgeKindFlag.EXPLICIT_LINK, EdgeKindFlag.EXPLICIT_LINK, EdgeKindFlag.EXPLICIT_LINK]);
+    const cL1 = new Float32Array(16 * 3);
+    const cL0 = new Float32Array(2 * 3);
+    const { vaultCenter } = updateClusterCentroids(N, pos, flags, l1, l0, 2, 2, cL1, cL0);
+
+    const cp09_1 = new Float32Array(4 * 3);
+    const cp09_2 = new Float32Array(4 * 3);
+    computeHierarchicalEdgeBundling(4, src, dst, w, kf, pos, l1, l0, cL1, cL0, vaultCenter, cp09_1, {
+      edgeBundling: 0.9,
+      outControlPoints2: cp09_2,
+    });
+
+    const cp16_1 = new Float32Array(4 * 3);
+    const cp16_2 = new Float32Array(4 * 3);
+    computeHierarchicalEdgeBundling(4, src, dst, w, kf, pos, l1, l0, cL1, cL0, vaultCenter, cp16_1, {
+      edgeBundling: 1.6,
+      outControlPoints2: cp16_2,
+    });
+
+    for (let i = 0; i < cp16_1.length; i++) {
+      assert.equal(Number.isFinite(cp16_1[i]!), true);
+      assert.equal(Number.isFinite(cp16_2[i]!), true);
+    }
+
+    const avgMidSpread = (c1: Float32Array, c2: Float32Array): number => {
+      const mids: Array<[number, number, number]> = [];
+      const tmp = new Float32Array(3);
+      for (let e = 0; e < 4; e++) {
+        const u = src[e]!;
+        const v = dst[e]!;
+        evalCubicBezier(
+          pos[u * 3]!, pos[u * 3 + 1]!, pos[u * 3 + 2]!,
+          c1[e * 3]!, c1[e * 3 + 1]!, c1[e * 3 + 2]!,
+          c2[e * 3]!, c2[e * 3 + 1]!, c2[e * 3 + 2]!,
+          pos[v * 3]!, pos[v * 3 + 1]!, pos[v * 3 + 2]!,
+          0.5,
+          tmp,
+        );
+        mids.push([tmp[0]!, tmp[1]!, tmp[2]!]);
+      }
+      let sum = 0;
+      let cnt = 0;
+      for (let i = 0; i < mids.length; i++) {
+        for (let j = i + 1; j < mids.length; j++) {
+          sum += Math.hypot(
+            mids[i]![0] - mids[j]![0],
+            mids[i]![1] - mids[j]![1],
+            mids[i]![2] - mids[j]![2],
+          );
+          cnt++;
+        }
+      }
+      return sum / cnt;
+    };
+
+    const spread09 = avgMidSpread(cp09_1, cp09_2);
+    const spread16 = avgMidSpread(cp16_1, cp16_2);
+    assert.ok(spread16 < spread09, `bundling 1.60 (${spread16.toFixed(3)}) debe ser más cohesivo que 0.90 (${spread09.toFixed(3)})`);
+
+    // Verificar que prefs acepta y preserva el rango ampliado (2.60 / 1.60 / 0.120)
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+    };
+    const expanded = { ...getDefaultSandboxPrefs(), edgeCurvature: 2.6, edgeBundling: 1.6, ktax: 0.12 };
+    saveSandboxPrefs(expanded, storage);
+    const loaded = loadSandboxPrefs(storage);
+    assert.equal(loaded.edgeCurvature, 2.6);
+    assert.equal(loaded.edgeBundling, 1.6);
+    assert.equal(loaded.ktax, 0.12);
+  });
+});
+
+describe('Fase 3C · determinismo cold == warm y zonificación orbital k_tax', () => {
+  it('arranque en frío y Re-simular caos desde semilla 202610 producen posiciones 100% idénticas', () => {
+    assert.equal(DEFAULT_SIM_SEED, 202610);
+    const N = 12;
+    const src = new Uint32Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 4, 8]);
+    const dst = new Uint32Array([1, 2, 3, 0, 5, 6, 7, 4, 9, 10, 4, 8, 11]);
+    const w = new Float32Array(src.length).fill(0.65);
+    const kf = new Uint8Array(src.length).fill(EdgeKindFlag.EXPLICIT_LINK);
+    const flags = new Uint8Array(N);
+    flags[0] = NodeFlag.HUB;
+    flags[4] = NodeFlag.HUB;
+    flags[8] = NodeFlag.HUB;
+    const info = new Float32Array(N).fill(0.4);
+    const l1 = new Uint32Array([0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2]);
+    const l0 = new Uint32Array(l1);
+    const csr = buildCsrAndMasses(N, src, dst, w, kf, flags, info);
+
+    const makeState = (): LinLogSimulationState => {
+      const positions = new Float32Array(N * 3);
+      fillDeterministicSpherePositions(positions, flags, N, DEFAULT_SIM_SEED);
+      const centroidsL1 = new Float32Array(16 * 3);
+      const centroidsL0 = new Float32Array(3 * 3);
+      const { vaultCenter } = updateClusterCentroids(N, positions, flags, l1, l0, 3, 3, centroidsL1, centroidsL0);
+      return {
+        nodeCount: N,
+        realCount: N,
+        edgeCount: src.length,
+        countL1: 3,
+        countL0: 3,
+        positions,
+        anchorPositions: new Float32Array(positions),
+        forces: new Float32Array(N * 3),
+        prevForces: new Float32Array(N * 3),
+        masses: csr.masses,
+        temperatures: new Float32Array(N).fill(1.0),
+        nodeFlags: flags,
+        edgeSources: src,
+        edgeTargets: dst,
+        edgeWeights: w,
+        edgeKindFlags: kf,
+        clusterL1: l1,
+        clusterL0: l0,
+        centroidsL1,
+        centroidsL0,
+        vaultCenter,
+        fullCsr: csr.full,
+        octree: new FlatOctreePool(256),
+        config: { ...DEFAULT_TOPOLOGY_CONFIG },
+        globalSpeed: 0.8,
+        tick: 0,
+        maxTicks: 40,
+        calmTicks: 0,
+        isIncremental: false,
+        state: 'running',
+      };
+    };
+
+    // Corrida en frío
+    const sim = makeState();
+    for (let t = 0; t < 25; t++) stepLinLogPhysics(sim);
+    const coldSnapshot = new Float32Array(sim.positions);
+
+    // Simular "Re-simular caos" exacto sobre el mismo estado ya asentado/movido
+    fillDeterministicSpherePositions(sim.positions, sim.nodeFlags, sim.nodeCount, DEFAULT_SIM_SEED);
+    sim.temperatures.fill(1.0);
+    sim.anchorPositions.set(sim.positions);
+    sim.forces.fill(0);
+    sim.prevForces.fill(0);
+    const { vaultCenter } = updateClusterCentroids(
+      sim.nodeCount,
+      sim.positions,
+      sim.nodeFlags,
+      sim.clusterL1,
+      sim.clusterL0,
+      sim.countL1,
+      sim.countL0,
+      sim.centroidsL1,
+      sim.centroidsL0,
+    );
+    sim.vaultCenter = vaultCenter;
+    sim.globalSpeed = 0.8;
+    sim.tick = 0;
+    sim.calmTicks = 0;
+    sim.state = 'running';
+
+    for (let t = 0; t < 25; t++) stepLinLogPhysics(sim);
+
+    for (let i = 0; i < coldSnapshot.length; i++) {
+      assert.equal(sim.positions[i], coldSnapshot[i], `pos[${i}] difiere entre cold y warm`);
+    }
+  });
+
+  it('k_tax hasta 0.120 separa comunidades en sectores orbitales 3D sin colapsarlas ni generar NaN', () => {
+    const centroids = new Float32Array(16 * 3);
+    // 4 comunidades inicialmente muy próximas en un mismo cuadrante
+    centroids.set([18, 4, 2], 0);
+    centroids.set([20, 6, 3], 3);
+    centroids.set([19, 2, 5], 6);
+    centroids.set([17, 5, 1], 9);
+
+    const lowX = new Float32Array(16);
+    const lowY = new Float32Array(16);
+    const lowZ = new Float32Array(16);
+    computeOrbitalZoneTargets(4, centroids, [0, 0, 0], 0.03, lowX, lowY, lowZ);
+
+    const hiX = new Float32Array(16);
+    const hiY = new Float32Array(16);
+    const hiZ = new Float32Array(16);
+    computeOrbitalZoneTargets(4, centroids, [0, 0, 0], 0.12, hiX, hiY, hiZ);
+
+    const meanPairDist = (x: Float32Array, y: Float32Array, z: Float32Array): number => {
+      let s = 0;
+      let c = 0;
+      for (let a = 0; a < 4; a++) {
+        assert.equal(Number.isFinite(x[a]!) && Number.isFinite(y[a]!) && Number.isFinite(z[a]!), true);
+        for (let b = a + 1; b < 4; b++) {
+          s += Math.hypot(x[a]! - x[b]!, y[a]! - y[b]!, z[a]! - z[b]!);
+          c++;
+        }
+      }
+      return s / c;
+    };
+
+    const dLow = meanPairDist(lowX, lowY, lowZ);
+    const dHi = meanPairDist(hiX, hiY, hiZ);
+    assert.ok(dHi > dLow * 1.4, `zonas orbitales a k_tax=0.12 (${dHi.toFixed(2)}) deben separarse más que a 0.03 (${dLow.toFixed(2)})`);
   });
 });

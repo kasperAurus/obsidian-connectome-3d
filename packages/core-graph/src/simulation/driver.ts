@@ -11,6 +11,7 @@ import {
   type TopologySimConfig,
   type Vec3Tuple,
 } from '../types';
+import { DEFAULT_SIM_SEED } from './leiden';
 import type { WorkerFactory, WorkerInboundMsg, WorkerOutboundMsg } from './protocol';
 import { labelLeidenClusters } from './weights';
 
@@ -28,6 +29,8 @@ export interface BarnesHutDriverOptions {
   callbacks?: BarnesHutDriverCallbacks;
   hasSnapshot?: boolean;
   seed?: number;
+  leafOrbit?: number;
+  edgeBundling?: number;
 }
 
 /**
@@ -63,7 +66,9 @@ export class BarnesHutWorkerDriver implements ISimulationDriver {
     this.callbacks = options.callbacks ?? {};
     this.config = { ...DEFAULT_TOPOLOGY_CONFIG, ...options.config };
     this.hasSnapshot = options.hasSnapshot ?? false;
-    this.seed = options.seed ?? 202650;
+    this.seed = options.seed ?? DEFAULT_SIM_SEED;
+    if (options.leafOrbit !== undefined) this.leafOrbit = options.leafOrbit;
+    if (options.edgeBundling !== undefined) this.edgeBundling = options.edgeBundling;
   }
 
   public get state(): SimulationState {
@@ -156,7 +161,7 @@ export class BarnesHutWorkerDriver implements ISimulationDriver {
     this._state = 'running';
     this.layoutVisualsInFlight = false;
     this.pendingLayoutVisuals = null;
-    const msg: WorkerInboundMsg = { type: 'CHAOS', seed };
+    const msg: WorkerInboundMsg = { type: 'CHAOS', seed: seed ?? this.seed };
     this.worker.postMessage(msg);
   }
 

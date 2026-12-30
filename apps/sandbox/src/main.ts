@@ -2,6 +2,7 @@ import './styles.css';
 import {
   BarnesHutWorkerDriver,
   ConnectomeEngine,
+  DEFAULT_SIM_SEED,
   NodeFlag,
   createValueCoalescer,
   getNodeConnections,
@@ -67,7 +68,7 @@ class SandboxApp {
   private dataset: GraphDataset | null = null;
   private prefs: SandboxPrefs;
 
-  private seed = 202650;
+  private seed = DEFAULT_SIM_SEED;
   private currentScale = 5000;
   private selectedIndex: number | null = null;
   private pathStartIdx: number | null = null;
@@ -140,6 +141,8 @@ class SandboxApp {
         ktax: this.prefs.ktax,
       },
       seed: this.seed,
+      leafOrbit: this.prefs.leafOrbit,
+      edgeBundling: this.prefs.edgeBundling,
       createWorker: () =>
         new Worker(
           new URL('../../../packages/core-graph/src/simulation/simulation.worker.ts', import.meta.url),
@@ -865,7 +868,7 @@ class SandboxApp {
       });
     });
 
-    byId<HTMLButtonElement>('btn-chaos').addEventListener('click', () => this.driver.resetToChaos());
+    byId<HTMLButtonElement>('btn-chaos').addEventListener('click', () => this.driver.resetToChaos(this.seed));
     byId<HTMLButtonElement>('btn-inject').addEventListener('click', () => this.triggerIncrementalInjection());
     byId<HTMLButtonElement>('btn-relax').addEventListener('click', () => this.driver.reheat(0.55));
     byId<HTMLButtonElement>('btn-audit').addEventListener('click', () => this.driver.runAudit());

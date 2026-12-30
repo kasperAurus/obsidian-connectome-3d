@@ -196,7 +196,10 @@ vec3 dampCubicControl(vec3 p0, vec3 p1, vec3 chordPt, vec3 rawCtrl, float curv, 
   vec3 d = (rawCtrl - chordPt) * curv;
   float ax = dot(d, uDir);
   vec3 perp = d - uDir * ax;
-  perp = softClampOffset(perp, chordLen * 0.48, chordLen * 0.84);
+  float extra = max(0.0, curv - 1.0);
+  float knee = chordLen * (0.48 + 0.14 * extra);
+  float limit = chordLen * (0.86 + 0.24 * extra);
+  perp = softClampOffset(perp, knee, limit);
   float minAx = isSecond ? (-chordLen * 0.46) : (-chordLen * 0.24);
   float maxAx = isSecond ? (chordLen * 0.24) : (chordLen * 0.46);
   ax = softClampSigned(ax, minAx, maxAx);
@@ -245,7 +248,7 @@ void main() {
 
   vec3 p0 = breathe(aP0, uTime, aMeta.y * 0.9 + aP0.x * 0.02, uBreathAmp);
   vec3 p1 = breathe(aP1, uTime, aMeta.z * 0.9 + aP1.x * 0.02, uBreathAmp);
-  float curv = clamp(uCurvature, 0.0, 1.4);
+  float curv = clamp(uCurvature, 0.0, 2.6);
   float it = 1.0 - t;
   vec3 pos;
   vec3 tang;
@@ -261,7 +264,8 @@ void main() {
   } else {
     vec3 mid = (p0 + p1) * 0.5;
     float chordLen = max(length(p1 - p0), 0.001);
-    vec3 ctrl = mid + softClampOffset((aPc - mid) * curv, chordLen * 0.50, chordLen * 0.88);
+    float extra = max(0.0, curv - 1.0);
+    vec3 ctrl = mid + softClampOffset((aPc - mid) * curv, chordLen * (0.50 + 0.14 * extra), chordLen * (0.88 + 0.24 * extra));
     pos = it * it * p0 + 2.0 * it * t * ctrl + t * t * p1;
     tang = 2.0 * it * (ctrl - p0) + 2.0 * t * (p1 - ctrl);
   }

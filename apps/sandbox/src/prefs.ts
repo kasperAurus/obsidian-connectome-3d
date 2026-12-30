@@ -139,7 +139,7 @@ export function loadSandboxPrefs(storage: Pick<Storage, 'getItem'> | null = defa
       kr: clampNum(parsed.kr, 4.0, 60.0, def.kr),
       gamma1: clampNum(parsed.gamma1, 0.35, 2.2, def.gamma1),
       thetaCold: clampNum(parsed.thetaCold, 0.45, 1.35, def.thetaCold),
-      ktax: clampNum(parsed.ktax, 0.0, 0.03, def.ktax),
+      ktax: clampNum(parsed.ktax, 0.0, 0.12, def.ktax),
 
       visualTheme:
         typeof parsed.visualTheme === 'string' && VALID_THEMES.has(parsed.visualTheme)
@@ -158,8 +158,8 @@ export function loadSandboxPrefs(storage: Pick<Storage, 'getItem'> | null = defa
       restBrightness: clampNum(parsed.restBrightness, 0.15, 1.0, def.restBrightness),
       colorSaturation: clampNum(parsed.colorSaturation, 0.8, 1.8, def.colorSaturation),
       opacity: clampNum(parsed.opacity, 0.3, 1.0, def.opacity),
-      edgeCurvature: clampNum(parsed.edgeCurvature, 0.0, 1.4, def.edgeCurvature),
-      edgeBundling: clampNum(parsed.edgeBundling, 0.0, 1.0, def.edgeBundling),
+      edgeCurvature: clampNum(parsed.edgeCurvature, 0.0, 2.6, def.edgeCurvature),
+      edgeBundling: clampNum(parsed.edgeBundling, 0.0, 1.6, def.edgeBundling),
       leafOrbit: clampNum(parsed.leafOrbit, 0.0, 1.0, def.leafOrbit),
       edgeThinning: clampNum(parsed.edgeThinning, 0.0, 1.0, def.edgeThinning),
       hubHierarchy: clampNum(parsed.hubHierarchy, 0.0, 1.0, def.hubHierarchy),

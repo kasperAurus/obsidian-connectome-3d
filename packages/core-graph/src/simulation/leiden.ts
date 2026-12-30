@@ -1,3 +1,8 @@
+import { NodeFlag } from '../types';
+
+/** Semilla determinista compartida entre arranque en frío y Re-simular caos. */
+export const DEFAULT_SIM_SEED = 202610;
+
 /**
  * Detección de comunidades emergentes mediante Leiden Jerárquico sobre CSR (Zero-GC).
  * Implementa las 3 fases:
@@ -20,7 +25,7 @@ export interface HierarchicalLeidenResult {
   modularityQ: number;
 }
 
-export function createDeterministicRng(seed: number): () => number {
+export function createDeterministicRng(seed: number = DEFAULT_SIM_SEED): () => number {
   let s = seed >>> 0;
   return () => {
     s = (s + 0x6d2b79f5) >>> 0;
@@ -28,6 +33,32 @@ export function createDeterministicRng(seed: number): () => number {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+/**
+ * Distribución esférica 3D determinista compartida entre arranque en frío y `CHAOS`
+ * (nodos reales en radio 110, conceptos futuros en radio 165, respetando nodos `PINNED`).
+ */
+export function fillDeterministicSpherePositions(
+  positions: Float32Array,
+  nodeFlags: Uint8Array,
+  nodeCount: number,
+  seed: number = DEFAULT_SIM_SEED,
+): void {
+  const rng = createDeterministicRng(seed);
+  for (let i = 0; i < nodeCount; i++) {
+    const fl = nodeFlags[i] ?? 0;
+    const isPinned = (fl & NodeFlag.PINNED) !== 0;
+    const isFut = (fl & NodeFlag.FUTURE) !== 0;
+    const u = rng() * 2 - 1;
+    const th = rng() * Math.PI * 2;
+    const rp = Math.sqrt(Math.max(0, 1 - u * u));
+    const r = (isFut ? 165 : 110) * Math.cbrt(rng());
+    if (isPinned) continue;
+    positions[i * 3] = Math.cos(th) * rp * r;
+    positions[i * 3 + 1] = u * r;
+    positions[i * 3 + 2] = Math.sin(th) * rp * r;
+  }
 }
 
 export function runLeidenSingleLevel(

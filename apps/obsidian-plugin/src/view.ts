@@ -1483,7 +1483,7 @@ export class ConnectomeGraphView extends ItemView {
       this.driver?.updateConfig?.({ thetaCold });
       this.queueSaveSettings({ thetaCold });
     }, { minIntervalMs: 32 });
-    addSlider(blkParams, 'Sesgo de campo (k_tax)', 0.0, 0.03, 0.001, settings.ktax, (v) => v.toFixed(3), (ktax) => {
+    addSlider(blkParams, 'Sesgo de campo (k_tax)', 0.0, 0.12, 0.001, settings.ktax, (v) => v.toFixed(3), (ktax) => {
       this.driver?.updateConfig?.({ ktax });
       this.queueSaveSettings({ ktax });
     }, { minIntervalMs: 32 });
@@ -1657,19 +1657,19 @@ export class ConnectomeGraphView extends ItemView {
 
     const blkFibers = paneRed.createDiv({ cls: 'c3d-section' });
     blkFibers.createDiv({ cls: 'c3d-sec-title', text: 'Fibras HEB, Niebla y Presupuesto' });
-    addSlider(blkFibers, 'Curvatura HEB', 0.0, 1.2, 0.01, settings.edgeCurvature, (v) => v.toFixed(2), (edgeCurvature) => {
+    addSlider(blkFibers, 'Curvatura HEB', 0.0, 2.6, 0.01, settings.edgeCurvature, (v) => v.toFixed(2), (edgeCurvature) => {
       this.engine?.updateTheme({ edgeCurvature });
       this.queueSaveSettings({ edgeCurvature });
     });
-    addSlider(blkFibers, 'Tractografía (bundling)', 0.0, 1.0, 0.01, settings.edgeBundling ?? 0.68, (v) => v.toFixed(2), (edgeBundling) => {
+    addSlider(blkFibers, 'Tractografía (bundling)', 0.0, 1.6, 0.01, settings.edgeBundling ?? 0.90, (v) => v.toFixed(2), (edgeBundling) => {
       this.engine?.updateTheme({ edgeBundling });
       this.queueSaveSettings({ edgeBundling });
     });
-    addSlider(blkFibers, 'Órbitas de hojas', 0.0, 1.0, 0.01, settings.leafOrbit ?? 0.80, (v) => v.toFixed(2), (leafOrbit) => {
+    addSlider(blkFibers, 'Órbitas de hojas', 0.0, 1.0, 0.01, settings.leafOrbit ?? 0.00, (v) => v.toFixed(2), (leafOrbit) => {
       this.engine?.updateTheme({ leafOrbit });
       this.queueSaveSettings({ leafOrbit });
     });
-    addSlider(blkFibers, 'Aligerado Macro', 0.0, 1.0, 0.01, settings.edgeThinning ?? 0.70, (v) => v.toFixed(2), (edgeThinning) => {
+    addSlider(blkFibers, 'Aligerado Macro', 0.0, 1.0, 0.01, settings.edgeThinning ?? 1.00, (v) => v.toFixed(2), (edgeThinning) => {
       this.engine?.updateTheme({ edgeThinning });
       this.queueSaveSettings({ edgeThinning });
     });
