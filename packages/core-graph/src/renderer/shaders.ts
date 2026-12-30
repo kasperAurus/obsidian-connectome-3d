@@ -17,6 +17,8 @@ export const EDGE_BEZIER_SEGMENTS = 24;
 export const EDGE_BEZIER_VERTS = (EDGE_BEZIER_SEGMENTS + 1) * 2;
 export const EDGE_BEZIER_SEGMENTS_MACRO = 16;
 export const EDGE_BEZIER_VERTS_MACRO = (EDGE_BEZIER_SEGMENTS_MACRO + 1) * 2;
+export const EDGE_BEZIER_SEGMENTS_LONG = 32;
+export const EDGE_BEZIER_VERTS_LONG = (EDGE_BEZIER_SEGMENTS_LONG + 1) * 2;
 
 const LENS_GLSL_FN = `
 vec3 srgbToLinear(vec3 c) {
@@ -144,6 +146,7 @@ layout(location = 4) in vec4 aMeta;   // x=weight, y=srcCluster, z=dstCluster, w
 layout(location = 5) in vec4 aState;  // x=focus(-1=cull,0=dim,1=norm,2=focus,3=path), y=dirMode, z=srcRec, w=dstRec
 layout(location = 6) in vec4 aLens;   // x=srcBridge, y=dstBridge, z=srcDens, w=dstDens
 layout(location = 7) in vec3 aPc2;
+layout(location = 8) in vec2 aFiber; // x=bundleDensity n^-0.6, y=fiberClass (0=U, 1=comisural)
 
 uniform mat4 uViewProj;
 uniform vec3 uCamPos;
@@ -260,14 +263,42 @@ vec3 dampCubicControl(vec3 p0, vec3 p1, vec3 chordPt, vec3 rawCtrl, float curv, 
   vec3 d = (rawCtrl - chordPt) * curv;
   float ax = dot(d, uDir);
   vec3 perp = d - uDir * ax;
-  float extra = max(0.0, curv - 1.0);
-  float knee = chordLen * (0.48 + 0.14 * extra);
-  float limit = chordLen * (0.86 + 0.24 * extra);
+  float knee = chordLen * 0.46;
+  float limit = chordLen * 0.78;
   perp = softClampOffset(perp, knee, limit);
-  float minAx = isSecond ? (-chordLen * 0.46) : (-chordLen * 0.24);
-  float maxAx = isSecond ? (chordLen * 0.24) : (chordLen * 0.46);
+  float minAx = isSecond ? (-chordLen * 0.42) : (-chordLen * 0.22);
+  float maxAx = isSecond ? (chordLen * 0.22) : (chordLen * 0.42);
   ax = softClampSigned(ax, minAx, maxAx);
   return chordPt + uDir * ax + perp;
+}
+
+vec3 evalCubic(vec3 p0, vec3 c1, vec3 c2, vec3 p1, float t) {
+  float it = 1.0 - t;
+  float it2 = it * it;
+  float t2 = t * t;
+  return it2 * it * p0 + 3.0 * it2 * t * c1 + 3.0 * it * t2 * c2 + t2 * t * p1;
+}
+
+float remapArcLength4(vec3 p0, vec3 c1, vec3 c2, vec3 p1, float t) {
+  vec3 a = p0;
+  vec3 b = evalCubic(p0, c1, c2, p1, 0.25);
+  vec3 c = evalCubic(p0, c1, c2, p1, 0.50);
+  vec3 d = evalCubic(p0, c1, c2, p1, 0.75);
+  vec3 e = p1;
+  float l0 = length(b - a);
+  float l1 = length(c - b);
+  float l2 = length(d - c);
+  float l3 = length(e - d);
+  float total = l0 + l1 + l2 + l3;
+  if (total < 0.0001) return t;
+  float target = clamp(t, 0.0, 1.0) * total;
+  if (target <= l0) return 0.25 * (target / max(l0, 0.0001));
+  target -= l0;
+  if (target <= l1) return 0.25 + 0.25 * (target / max(l1, 0.0001));
+  target -= l1;
+  if (target <= l2) return 0.50 + 0.25 * (target / max(l2, 0.0001));
+  target -= l2;
+  return 0.75 + 0.25 * (target / max(l3, 0.0001));
 }
 
 void main() {
@@ -313,7 +344,6 @@ void main() {
   vec3 p0 = breathe(aP0, uTime, aMeta.y * 0.9 + aP0.x * 0.02, uBreathAmp);
   vec3 p1 = breathe(aP1, uTime, aMeta.z * 0.9 + aP1.x * 0.02, uBreathAmp);
   float curv = clamp(uCurvature, 0.0, 2.6);
-  float it = 1.0 - t;
   vec3 pos;
   vec3 tang;
   if (uUseCubic > 0.5) {
@@ -321,15 +351,17 @@ void main() {
     vec3 chord2 = p0 + 2.0 * (p1 - p0) / 3.0;
     vec3 bezC1 = dampCubicControl(p0, p1, chord1, aPc, curv, false);
     vec3 bezC2 = dampCubicControl(p0, p1, chord2, aPc2, curv, true);
+    if (curv > 1.15) t = remapArcLength4(p0, bezC1, bezC2, p1, t);
+    float it = 1.0 - t;
     float it2 = it * it;
     float t2 = t * t;
     pos = it2 * it * p0 + 3.0 * it2 * t * bezC1 + 3.0 * it * t2 * bezC2 + t2 * t * p1;
     tang = 3.0 * it2 * (bezC1 - p0) + 6.0 * it * t * (bezC2 - bezC1) + 3.0 * t2 * (p1 - bezC2);
   } else {
+    float it = 1.0 - t;
     vec3 mid = (p0 + p1) * 0.5;
     float chordLen = max(length(p1 - p0), 0.001);
-    float extra = max(0.0, curv - 1.0);
-    vec3 ctrl = mid + softClampOffset((aPc - mid) * curv, chordLen * (0.50 + 0.14 * extra), chordLen * (0.88 + 0.24 * extra));
+    vec3 ctrl = mid + softClampOffset((aPc - mid) * curv, chordLen * 0.48, chordLen * 0.80);
     pos = it * it * p0 + 2.0 * it * t * ctrl + t * t * p1;
     tang = 2.0 * it * (ctrl - p0) + 2.0 * t * (p1 - ctrl);
   }
@@ -386,10 +418,16 @@ void main() {
   float wNorm = clamp(w, 0.04, 1.0);
   float wCurve = pow(wNorm, mix(0.35, 2.35, hier));
   float endpointDens = 0.5 * (aLens.z + aLens.w);
-  float trunkStrength = clamp(wCurve * relScale * (0.82 + 0.35 * endpointDens), 0.0, 1.5);
+  float bundleN = clamp(aFiber.x, 0.08, 1.0);
+  float fiberClass = clamp(aFiber.y, 0.0, 1.0);
+  bool isUFiber = fiberClass < 0.5 && c0 == c1 && !isFut;
+  if (isUFiber) relScale *= 0.78;
+  else if (fiberClass > 0.5) relScale *= 1.08;
+  float trunkStrength = clamp(wCurve * relScale * (0.82 + 0.35 * endpointDens) * mix(0.72, 1.0, bundleN), 0.0, 1.5);
 
-  // Taper axonal: ligeramente más estilizado en el centro de la fibra
-  float taper = mix(1.0, 0.66 + 0.34 * pow(abs(t * 2.0 - 1.0), 1.5), hier * 0.85);
+  // Taper axonal: fibras U más suaves; comisurales más tensas
+  float taperAmt = isUFiber ? hier * 0.55 : hier * 0.85;
+  float taper = mix(1.0, 0.66 + 0.34 * pow(abs(t * 2.0 - 1.0), isUFiber ? 1.15 : 1.5), taperAmt);
   float focusWidthBoost = foc > 2.5 ? 1.85 : (foc > 1.5 ? 1.48 : (foc < 0.5 ? 0.52 : 1.0));
   float distScale = mix(0.68, 1.12, fog);
 
@@ -451,6 +489,13 @@ void main() {
     // Gradiente radial desde núcleo (más intenso y levemente más brillante) hacia hilos exteriores (más sutiles y profundos)
     float radialLum = mix(1.0, mix(0.38, 1.48, pow(coreHeat, 0.78)), gradAmt);
     baseCol *= radialLum;
+    if (isUFiber) {
+      vec3 warm = mixLinearViaOklch(baseCol, srgbToLinear(vec3(0.96, 0.78, 0.52)), 0.10);
+      baseCol = mix(baseCol, warm, 0.22);
+    } else if (fiberClass > 0.5) {
+      baseLab = mixOklchShortest(lab0, lab1, t);
+      baseCol = max(vec3(0.0), oklabToLinearSrgb(baseLab)) * mix(1.0, 1.08, coreHeat);
+    }
   }
 
   vPulseDir = 0.0;
@@ -488,7 +533,7 @@ void main() {
   }
 
   // Atenuación por densidad y anti-quemado en mezcla aditiva
-  float densityFactor = mix(0.45, 1.0, clamp(uEdgeDensity, 0.0, 1.0));
+  float densityFactor = mix(0.45, 1.0, clamp(uEdgeDensity, 0.0, 1.0)) * bundleN;
   float hierarchyAlpha = mix(1.0, 0.28 + 0.72 * clamp(trunkStrength, 0.0, 1.15), hier * 0.85);
   float tagSoften = (isTagRel && foc < 1.5) ? 0.54 : 1.0;
 
@@ -599,6 +644,11 @@ void main() {
   float shade = length(vColor) / max(1e-4, length(labRgb));
   vec3 baseLin = uLinearOutput > 0.5 ? labRgb * shade : vColor;
   vec3 col = baseLin * (0.90 + 0.34 * spineGlow * smoothstep(0.25, 1.0, vTrunk));
+  if (vTrunk > 0.72 && vBridge > 0.5) {
+    float film = 0.5 + 0.5 * sin(vT * 18.0 + vSeed * 6.2831853);
+    vec3 irid = vec3(0.92 + 0.08 * film, 0.96, 1.04 - 0.08 * film);
+    col *= mix(vec3(1.0), irid, 0.16 * spineGlow);
+  }
 
   if (vIsFuture > 0.5) {
     float dash = smoothstep(0.32, 0.50, fract(vT * 16.0));
@@ -637,6 +687,7 @@ precision highp int;
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec4 aMeta;  // x=radius, y=clusterId, z=weightNorm, w=nodeFlags
 layout(location = 2) in vec4 aState; // x=focus(0=dim,1=norm,2=neigh,3=sel,4=path), y=recency, z=bridge, w=density
+layout(location = 3) in float aPi;
 
 uniform mat4 uViewProj;
 uniform vec3 uCamPos;
@@ -668,6 +719,7 @@ out float vPointPx;
 out float vNearFade;
 out float vHubW;
 out float vDepthT;
+out float vPi;
 
 ${LENS_GLSL_FN}
 
@@ -688,6 +740,7 @@ void main() {
     vNearFade = 0.0;
     vHubW = 0.0;
     vDepthT = 0.0;
+    vPi = 0.0;
     return;
   }
 
@@ -701,6 +754,7 @@ void main() {
     vNearFade = 0.0;
     vHubW = 0.0;
     vDepthT = 0.0;
+    vPi = 0.0;
     return;
   }
 
@@ -719,6 +773,7 @@ void main() {
     vNearFade = 0.0;
     vHubW = 0.0;
     vDepthT = 0.0;
+    vPi = 0.0;
     return;
   }
   gl_Position = clip;
@@ -761,6 +816,7 @@ void main() {
   vFocus = (uLensMode == 2 && aState.z < 0.05 && foc < 1.5) ? 0.25 : foc;
   vFlags = aMeta.w;
   vCoreHeat = coreHeat;
+  vPi = clamp(aPi, 0.0, 1.0);
 }
 `;
 
@@ -778,6 +834,7 @@ in float vPointPx;
 in float vNearFade;
 in float vHubW;
 in float vDepthT;
+in float vPi;
 
 uniform sampler2D uMatCap;
 uniform int uSphereStyle;
@@ -823,10 +880,14 @@ void main() {
 
   float fres = pow(smoothstep(0.62, 0.98, r), 2.2);
   float fresAmt = fres * 0.55 * uHubHierarchy * (0.35 + 0.65 * vHubW);
+  float filmAmt = fres * 0.42 * smoothstep(0.18, 0.72, vPi);
+  float filmPhase = 6.2831853 * (0.18 + 0.82 * r + 0.35 * vPi);
+  vec3 filmCol = 0.5 + 0.5 * cos(filmPhase + vec3(0.0, 2.094, 4.188));
 
   if (vLod > 1.5 && uLodDebug < 0.5 && uSphereStyle != 5 && uSphereStyle != 6) {
     vec3 c = uSphereStyle == 2 && vFocus < 1.5 ? vec3(0.94) : baseCol;
     c += c * fresAmt;
+    c = mix(c, c * filmCol * 1.12, filmAmt);
     c = applyDepthAtten(c, vDepthT);
     fragColor = vec4(c * bright * (1.0 - r2 * 0.65) * mix(0.45, 1.0, vFog), alpha * (isFuture ? 0.55 : 0.92));
     return;
@@ -841,6 +902,7 @@ void main() {
       : mix(c, vec3(1.0), 0.42);
     vec3 shaded = (c * rim + coreCol * core) * bright * mix(0.45, 1.0, vFog);
     shaded += shaded * fresAmt;
+    shaded = mix(shaded, shaded * filmCol * 1.10, filmAmt);
     shaded = applyDepthAtten(shaded, vDepthT);
     fragColor = vec4(shaded, alpha * clamp(core + rim, 0.0, 1.0) * (isFuture ? 0.55 : 0.96));
     return;
@@ -908,6 +970,7 @@ void main() {
   } else {
     outCol += outCol * fresAmt;
   }
+  outCol = mix(outCol, outCol * filmCol * 1.10, filmAmt * (uSphereStyle == 5 ? 0.35 : 1.0));
   outCol *= mix(0.45, 1.0, vFog);
   outCol = applyDepthAtten(outCol, vDepthT);
   if (isPinned) {
@@ -927,6 +990,7 @@ layout(location = 0) in vec2 aCorner;
 layout(location = 1) in vec3 aPos;
 layout(location = 2) in vec4 aMeta;  // x=radius, y=clusterId, z=auxFlags, w=nodeFlags
 layout(location = 3) in vec4 aState; // x=focus, y=recency, z=bridge, w=density
+layout(location = 4) in float aPi;
 
 uniform mat4 uView;
 uniform mat4 uProj;
@@ -956,6 +1020,7 @@ out float vPulse;
 out float vNearFade;
 out float vHubW;
 out float vDepthT;
+out float vPi;
 
 ${LENS_GLSL_FN}
 
@@ -968,6 +1033,7 @@ void main() {
     vNearFade = 0.0;
     vHubW = 0.0;
     vDepthT = 0.0;
+    vPi = 0.0;
     return;
   }
 
@@ -978,6 +1044,7 @@ void main() {
     vNearFade = 0.0;
     vHubW = 0.0;
     vDepthT = 0.0;
+    vPi = 0.0;
     return;
   }
 
@@ -1011,6 +1078,7 @@ void main() {
   vFocus = (uLensMode == 2 && aState.z < 0.05 && foc < 1.5) ? 0.25 : foc;
   vFlags = aMeta.w;
   vPulse = pulse;
+  vPi = clamp(aPi, 0.0, 1.0);
 }
 `;
 
@@ -1028,6 +1096,7 @@ in float vPulse;
 in float vNearFade;
 in float vHubW;
 in float vDepthT;
+in float vPi;
 
 uniform sampler2D uMatCap;
 uniform int uSphereStyle;
@@ -1127,6 +1196,10 @@ void main() {
   } else {
     outCol += outCol * fresAmt;
   }
+  float filmAmt = fres * 0.38 * smoothstep(0.18, 0.72, vPi);
+  float filmPhase = 6.2831853 * (0.16 + 0.84 * r + 0.32 * vPi);
+  vec3 filmCol = 0.5 + 0.5 * cos(filmPhase + vec3(0.0, 2.094, 4.188));
+  outCol = mix(outCol, outCol * filmCol * 1.10, filmAmt * (uSphereStyle == 5 ? 0.30 : 1.0));
 
   outCol *= mix(0.45, 1.0, vFog);
   outCol = applyDepthAtten(outCol, vDepthT);
@@ -1232,6 +1305,93 @@ void main() {
 }
 `;
 
+export const BLOOM_KARIS_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uHdrTex;
+uniform vec2 uTexel;
+uniform float uBloomThreshold;
+out vec4 fragColor;
+
+float lumaOf(vec3 c) {
+  return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+vec3 karis(vec3 c) {
+  return c / (1.0 + lumaOf(c));
+}
+
+void main() {
+  vec2 t = uTexel;
+  vec3 a = texture(uHdrTex, vUv + vec2(-2.0, -2.0) * t).rgb;
+  vec3 b = texture(uHdrTex, vUv + vec2( 0.0, -2.0) * t).rgb;
+  vec3 c = texture(uHdrTex, vUv + vec2( 2.0, -2.0) * t).rgb;
+  vec3 d = texture(uHdrTex, vUv + vec2(-2.0,  0.0) * t).rgb;
+  vec3 e = texture(uHdrTex, vUv).rgb;
+  vec3 f = texture(uHdrTex, vUv + vec2( 2.0,  0.0) * t).rgb;
+  vec3 g = texture(uHdrTex, vUv + vec2(-2.0,  2.0) * t).rgb;
+  vec3 h = texture(uHdrTex, vUv + vec2( 0.0,  2.0) * t).rgb;
+  vec3 i = texture(uHdrTex, vUv + vec2( 2.0,  2.0) * t).rgb;
+  vec3 j = texture(uHdrTex, vUv + vec2(-1.0, -1.0) * t).rgb;
+  vec3 k = texture(uHdrTex, vUv + vec2( 1.0, -1.0) * t).rgb;
+  vec3 l = texture(uHdrTex, vUv + vec2(-1.0,  1.0) * t).rgb;
+  vec3 m = texture(uHdrTex, vUv + vec2( 1.0,  1.0) * t).rgb;
+
+  vec3 g0 = (karis(a) + karis(b) + karis(d) + karis(e)) * 0.25;
+  vec3 g1 = (karis(b) + karis(c) + karis(e) + karis(f)) * 0.25;
+  vec3 g2 = (karis(d) + karis(e) + karis(g) + karis(h)) * 0.25;
+  vec3 g3 = (karis(e) + karis(f) + karis(h) + karis(i)) * 0.25;
+  vec3 g4 = (karis(j) + karis(k) + karis(l) + karis(m)) * 0.25;
+  vec3 acc = (g0 + g1 + g2 + g3) * 0.125 + g4 * 0.5;
+  acc = acc / max(vec3(0.0001), vec3(1.0) - acc);
+
+  float luma = lumaOf(acc);
+  float w = smoothstep(uBloomThreshold, uBloomThreshold + 0.25, luma);
+  fragColor = vec4(max(acc, vec3(0.0)) * w, 1.0);
+}
+`;
+
+export const BLOOM_KAWASE_DOWN_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uSrcTex;
+uniform vec2 uTexel;
+out vec4 fragColor;
+void main() {
+  vec2 t = uTexel;
+  vec3 acc = texture(uSrcTex, vUv).rgb * 4.0;
+  acc += texture(uSrcTex, vUv + vec2(-1.0, -1.0) * t).rgb;
+  acc += texture(uSrcTex, vUv + vec2( 1.0, -1.0) * t).rgb;
+  acc += texture(uSrcTex, vUv + vec2(-1.0,  1.0) * t).rgb;
+  acc += texture(uSrcTex, vUv + vec2( 1.0,  1.0) * t).rgb;
+  fragColor = vec4(acc * 0.125, 1.0);
+}
+`;
+
+export const BLOOM_KAWASE_UP_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uSrcTex;
+uniform sampler2D uPrevTex;
+uniform vec2 uTexel;
+uniform float uRadius;
+out vec4 fragColor;
+void main() {
+  vec2 t = uTexel * max(0.5, uRadius);
+  vec3 acc = texture(uSrcTex, vUv + vec2(-1.0, -1.0) * t).rgb;
+  acc += texture(uSrcTex, vUv + vec2( 1.0, -1.0) * t).rgb;
+  acc += texture(uSrcTex, vUv + vec2(-1.0,  1.0) * t).rgb;
+  acc += texture(uSrcTex, vUv + vec2( 1.0,  1.0) * t).rgb;
+  acc += texture(uSrcTex, vUv + vec2(-2.0,  0.0) * t).rgb * 2.0;
+  acc += texture(uSrcTex, vUv + vec2( 2.0,  0.0) * t).rgb * 2.0;
+  acc += texture(uSrcTex, vUv + vec2( 0.0, -2.0) * t).rgb * 2.0;
+  acc += texture(uSrcTex, vUv + vec2( 0.0,  2.0) * t).rgb * 2.0;
+  acc *= 1.0 / 12.0;
+  vec3 prev = texture(uPrevTex, vUv).rgb;
+  fragColor = vec4(prev + acc, 1.0);
+}
+`;
+
 export const TONEMAP_VERTEX_SHADER = `#version 300 es
 precision highp float;
 out vec2 vUv;
@@ -1311,7 +1471,7 @@ vec3 agxPunchy(vec3 hdr, float exposure) {
 void main() {
   vec3 hdr = max(vec3(0.0), texture(uHdrTex, vUv).rgb);
   if (uBloom > 0.0001) {
-    hdr += max(vec3(0.0), texture(uBloomTex, vUv).rgb) * uBloom * 0.9;
+    hdr += max(vec3(0.0), texture(uBloomTex, vUv).rgb) * uBloom * 0.78;
   }
 
   vec3 mapped = uToneMapper > 0.5

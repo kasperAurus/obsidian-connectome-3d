@@ -20,6 +20,7 @@ const entries = [
   { src: 'tests/ts/orbital-isotropy.test.ts', out: 'orbital-isotropy.test.mjs' },
   { src: 'tests/ts/camera-zoom.test.ts', out: 'camera-zoom.test.mjs' },
   { src: 'tests/ts/picking-shader.test.ts', out: 'picking-shader.test.mjs' },
+  { src: 'tests/ts/phase4b-bundles-small-clusters.test.ts', out: 'phase4b-bundles-small-clusters.test.mjs' },
 ];
 
 for (const entry of entries) {
@@ -39,7 +40,7 @@ for (const entry of entries) {
 
 const result = spawnSync(
   process.execPath,
-  ['--test', path.join(outDir, 'graph.test.mjs'), path.join(outDir, 'phase2.test.mjs'), path.join(outDir, 'labels-private-indice.test.mjs'), path.join(outDir, 'phase3a.test.mjs'), path.join(outDir, 'phase3b.test.mjs'), path.join(outDir, 'slider-smoothness.test.mjs'), path.join(outDir, 'phase3c.test.mjs'), path.join(outDir, 'phase4a-color-reltype.test.mjs'), path.join(outDir, 'orbital-isotropy.test.mjs'), path.join(outDir, 'camera-zoom.test.mjs'), path.join(outDir, 'picking-shader.test.mjs')],
+  ['--test', path.join(outDir, 'graph.test.mjs'), path.join(outDir, 'phase2.test.mjs'), path.join(outDir, 'labels-private-indice.test.mjs'), path.join(outDir, 'phase3a.test.mjs'), path.join(outDir, 'phase3b.test.mjs'), path.join(outDir, 'slider-smoothness.test.mjs'), path.join(outDir, 'phase3c.test.mjs'), path.join(outDir, 'phase4a-color-reltype.test.mjs'), path.join(outDir, 'orbital-isotropy.test.mjs'), path.join(outDir, 'camera-zoom.test.mjs'), path.join(outDir, 'picking-shader.test.mjs'), path.join(outDir, 'phase4b-bundles-small-clusters.test.mjs')],
   { stdio: 'inherit' },
 );
 process.exit(result.status ?? 1);

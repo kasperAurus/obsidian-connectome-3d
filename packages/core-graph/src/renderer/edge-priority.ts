@@ -176,6 +176,82 @@ export function extractFrustumPlanes(viewProj: Float32Array, outPlanes: Float32A
   setPlane(5, row(3, 0) - row(2, 0), row(3, 1) - row(2, 1), row(3, 2) - row(2, 2), row(3, 3) - row(2, 3));
 }
 
+/** Factor de emisividad `n^{-0.6}` para un haz de cardinalidad `n`. */
+export function bundleDensityFactor(nBundle: number): number {
+  const n = Math.max(1, nBundle);
+  return Math.pow(n, -0.6);
+}
+
+/**
+ * Proxy determinista de cardinalidad de haz por arista:
+ * cuenta del par `(L1_u, L1_v)` (o L0) más peso de grado en los extremos.
+ */
+export function computeBundleDensityFactors(
+  edgeCount: number,
+  edgeSources: Uint32Array,
+  edgeTargets: Uint32Array,
+  clusterL1: Uint32Array,
+  clusterL0: Uint32Array,
+  degrees: Uint32Array,
+  outDensity: Float32Array,
+  outFiberClass?: Float32Array,
+): void {
+  let maxC = 0;
+  for (let i = 0; i < clusterL1.length; i++) {
+    const a = clusterL1[i] ?? 0;
+    const b = clusterL0[i] ?? 0;
+    if (a > maxC) maxC = a;
+    if (b > maxC) maxC = b;
+  }
+  const stride = Math.max(1, maxC + 1);
+  const pairCount = new Uint32Array(stride * stride);
+
+  const pairIndex = (a: number, b: number): number => {
+    const lo = a < b ? a : b;
+    const hi = a < b ? b : a;
+    return lo * stride + hi;
+  };
+
+  for (let e = 0; e < edgeCount; e++) {
+    const u = edgeSources[e]!;
+    const v = edgeTargets[e]!;
+    const l1u = clusterL1[u] ?? 0;
+    const l1v = clusterL1[v] ?? 0;
+    pairCount[pairIndex(l1u, l1v)] = pairCount[pairIndex(l1u, l1v)]! + 1;
+  }
+
+  for (let e = 0; e < edgeCount; e++) {
+    const u = edgeSources[e]!;
+    const v = edgeTargets[e]!;
+    const l1u = clusterL1[u] ?? 0;
+    const l1v = clusterL1[v] ?? 0;
+    const l0u = clusterL0[u] ?? l1u;
+    const l0v = clusterL0[v] ?? l1v;
+    const nPair = pairCount[pairIndex(l1u, l1v)] ?? 1;
+    const deg = 0.5 * ((degrees[u] ?? 1) + (degrees[v] ?? 1));
+    const nBundle = Math.max(1, nPair * (0.72 + 0.28 * Math.log1p(deg)));
+    outDensity[e] = bundleDensityFactor(nBundle);
+
+    if (outFiberClass) {
+      const intra = l0u === l0v || l1u === l1v;
+      outFiberClass[e] = intra ? 0 : 1;
+    }
+  }
+}
+
+/** Segmentos de teselación según longitud y curvatura (16 / 24 / 32). */
+export function geometricLodSegments(
+  chordLen: number,
+  curvature: number,
+  bundling: number,
+  macro: boolean,
+): 16 | 24 | 32 {
+  if (macro) return 16;
+  const curve = Math.max(0, curvature) * (0.65 + 0.35 * Math.max(0, bundling));
+  if (chordLen >= 78 || (chordLen >= 42 && curve >= 1.55)) return 32;
+  return 24;
+}
+
 export function copyEdgeP0P1(
   order: Uint32Array,
   sources: Uint32Array,
