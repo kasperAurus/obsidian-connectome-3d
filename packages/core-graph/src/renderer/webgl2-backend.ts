@@ -280,6 +280,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
   private pixelWidth = 1;
   private readonly focusCenterScratch = new Float32Array(3);
   private readonly camPosScratch = new Float32Array(3);
+  private readonly camTargetScratch = new Float32Array(3);
 
   private viewWidthCss = 1;
   private viewHeightCss = 1;
@@ -668,10 +669,10 @@ export class WebGL2RendererBackend implements IRendererBackend {
     if (this.progNebula && this.vaoNebula && this.nebulaCount >= 0) {
       if (this.nebulaScratch.length < AMBIENT_NEBULA_MAX) {
         for (let i = this.nebulaScratch.length; i < AMBIENT_NEBULA_MAX; i++) {
-          this.nebulaScratch.push({ x: 0, y: 0, z: 0, r: 0, g: 0, b: 0, radius: 1 });
+          this.nebulaScratch.push({ x: 0, y: 0, z: 0, r: 0, g: 0, b: 0, radius: 1, intensity: 1 });
         }
       }
-      this.nebulaCount = buildAmbientNebulae(ds, this.nebulaScratch);
+      this.nebulaCount = buildAmbientNebulae(ds, this.nebulaScratch, this.layoutRadius);
       if (this.nebulaCount > 0) {
         packNebulaInstances(
           this.nebulaScratch,
@@ -709,6 +710,9 @@ export class WebGL2RendererBackend implements IRendererBackend {
     if (this.progDust && this.vaoDust && this.dustCount > 0) {
       gl.useProgram(this.progDust);
       gl.uniformMatrix4fv(this.uDust.uViewProj!, false, this.viewProjMat);
+      gl.uniform3fv(this.uDust.uCamTarget!, this.camTargetScratch);
+      gl.uniform1f(this.uDust.uCamDist!, camDist);
+      gl.uniform1f(this.uDust.uLayoutRadius!, this.layoutRadius);
       gl.uniform1f(this.uDust.uTime!, timeSec);
       gl.uniform1f(this.uDust.uPixelScale!, Math.max(1, this.pixelHeight / 800));
       gl.uniform1f(this.uDust.uOpacity!, opacity);
@@ -934,6 +938,9 @@ export class WebGL2RendererBackend implements IRendererBackend {
     this.camPosScratch[0] = camera.position[0];
     this.camPosScratch[1] = camera.position[1];
     this.camPosScratch[2] = camera.position[2];
+    this.camTargetScratch[0] = camera.target[0];
+    this.camTargetScratch[1] = camera.target[1];
+    this.camTargetScratch[2] = camera.target[2];
 
     this.populateClusterUniforms(ds, filters, theme);
 
@@ -1948,7 +1955,7 @@ export class WebGL2RendererBackend implements IRendererBackend {
     this.uBloomKaris = this.lookupUniforms(gl, this.progBloomKaris, ['uHdrTex', 'uTexel', 'uBloomThreshold']);
     this.uBloomDown = this.lookupUniforms(gl, this.progBloomDown, ['uSrcTex', 'uTexel']);
     this.uBloomUp = this.lookupUniforms(gl, this.progBloomUp, ['uSrcTex', 'uPrevTex', 'uTexel', 'uRadius']);
-    this.uDust = this.lookupUniforms(gl, this.progDust, ['uViewProj', 'uTime', 'uPixelScale', 'uOpacity']);
+    this.uDust = this.lookupUniforms(gl, this.progDust, ['uViewProj', 'uCamTarget', 'uCamDist', 'uLayoutRadius', 'uTime', 'uPixelScale', 'uOpacity']);
     this.uNebula = this.lookupUniforms(gl, this.progNebula, ['uViewProj', 'uCamRight', 'uCamUp', 'uOpacity', 'uCamDist', 'uLayoutRadius']);
 
     this.matcapTex = gl.createTexture();

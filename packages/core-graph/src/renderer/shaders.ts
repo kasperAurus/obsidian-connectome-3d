@@ -1508,8 +1508,8 @@ void main() {
   vec3 srgb = linearToSrgb(mapped);
   vec2 ndc = vUv * 2.0 - 1.0;
   float radial = length(ndc);
-  float vignette = 1.0 - 0.08 * smoothstep(0.42, 1.18, radial);
-  float voidCore = 1.0 - smoothstep(0.12, 1.18, radial);
+  float vignette = 1.0 - 0.08 * smoothstep(0.58, 1.46, radial);
+  float voidCore = 1.0 - smoothstep(0.0, 1.46, radial);
   srgb += vec3(0.006, 0.011, 0.022) * uAmbientVoid * voidCore;
   srgb *= vignette;
   float n1 = ign(gl_FragCoord.xy);

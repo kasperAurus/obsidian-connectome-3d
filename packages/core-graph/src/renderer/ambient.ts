@@ -11,16 +11,23 @@ precision highp float;
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in float aPhase;
 uniform mat4 uViewProj;
+uniform vec3 uCamTarget;
+uniform float uCamDist;
+uniform float uLayoutRadius;
 uniform float uTime;
 uniform float uPixelScale;
 uniform float uOpacity;
 out float vAlpha;
 void main() {
   float drift = 0.55 + 0.45 * sin(uTime * 0.11 + aPhase * 6.2831853);
-  vec3 p = aPos;
+  float boxSize = max(uLayoutRadius * 3.2, uCamDist * 2.4);
+  float halfBox = boxSize * 0.5;
+  float cpuBox = max(1.0, uLayoutRadius * 3.2);
+  vec3 p = aPos * (boxSize / cpuBox);
   p.x += sin(uTime * 0.07 + aPhase * 4.1) * 1.8;
   p.y += cos(uTime * 0.05 + aPhase * 3.3) * 1.4;
   p.z += sin(uTime * 0.06 + aPhase * 5.2) * 1.6;
+  p = mod(p - uCamTarget + vec3(halfBox), vec3(boxSize)) - vec3(halfBox) + uCamTarget;
   gl_Position = uViewProj * vec4(p, 1.0);
   gl_PointSize = mix(1.45, 3.10, aPhase) * uPixelScale;
   vAlpha = uOpacity * (0.20 + 0.24 * drift);
@@ -94,9 +101,10 @@ export interface AmbientNebula {
   g: number;
   b: number;
   radius: number;
+  intensity: number;
 }
 
-/** Polvo determinista en una cáscara alrededor del origen. */
+/** Polvo determinista en un cubo uniforme que el shader envuelve alrededor de la cámara. */
 export function buildAmbientDust(
   count = AMBIENT_DUST_COUNT,
   layoutRadius = 260,
@@ -106,25 +114,18 @@ export function buildAmbientDust(
   const rng = createDeterministicRng(seed ^ 0x51ed);
   const positions = new Float32Array(n * 3);
   const phases = new Float32Array(n);
-  const R = Math.max(40, layoutRadius) * 1.35;
+  const half = Math.max(40, layoutRadius) * 1.6;
   for (let i = 0; i < n; i++) {
-    const u = rng();
-    const v = rng();
-    const w = rng();
-    const theta = u * Math.PI * 2;
-    const phi = Math.acos(2 * v - 1);
-    const rad = R * (0.22 + 0.78 * Math.cbrt(w));
-    const sp = Math.sin(phi);
-    positions[i * 3] = rad * sp * Math.cos(theta);
-    positions[i * 3 + 1] = rad * Math.cos(phi);
-    positions[i * 3 + 2] = rad * sp * Math.sin(theta);
+    positions[i * 3] = (rng() * 2 - 1) * half;
+    positions[i * 3 + 1] = (rng() * 2 - 1) * half;
+    positions[i * 3 + 2] = (rng() * 2 - 1) * half;
     phases[i] = rng();
   }
   return { count: n, positions, phases };
 }
 
 /** Hasta 15 nebulosas ancladas a centroides L0, teñidas con el color lineal del clúster. */
-export function buildAmbientNebulae(dataset: GraphDataset, out: AmbientNebula[]): number {
+export function buildAmbientNebulae(dataset: GraphDataset, out: AmbientNebula[], layoutRadius = 260): number {
   const b = dataset.buffers;
   const N = b.nodeCount;
   const pos = dataset.visualPositions && dataset.visualPositions.length === b.nodePositions.length
@@ -161,11 +162,26 @@ export function buildAmbientNebulae(dataset: GraphDataset, out: AmbientNebula[])
     colB[l0] = rgb[2];
   }
 
+  const radiusCap = Math.max(28, Math.max(40, layoutRadius) * 0.42);
+  let memberSum = 0;
+  let memberGroups = 0;
+  for (let k = 0; k < groups; k++) {
+    if ((accN[k] ?? 0) > 0) {
+      memberSum += accN[k]!;
+      memberGroups++;
+    }
+  }
+  const meanMembers = memberGroups > 0 ? memberSum / memberGroups : 1;
+
   let n = 0;
   for (let k = 0; k < groups && n < AMBIENT_NEBULA_MAX; k++) {
     const m = accN[k]!;
     if (m <= 0) continue;
-    const radius = Math.max(24, (b.clusterRadii[k] ?? 28) * 2.85);
+    const clusterRadius = b.clusterRadii[k] ?? 28;
+    const radius = Math.min(radiusCap, Math.max(28, clusterRadius * 2.3));
+    const sizeT = radius / radiusCap;
+    const densT = Math.sqrt(m / Math.max(1, meanMembers));
+    const intensity = Math.max(0.38, Math.min(1, 1.08 / (0.62 + 0.38 * sizeT + 0.22 * densT)));
     out[n] = {
       x: accX[k]! / m,
       y: accY[k]! / m,
@@ -174,6 +190,7 @@ export function buildAmbientNebulae(dataset: GraphDataset, out: AmbientNebula[])
       g: colG[k]! || 0.42,
       b: colB[k]! || 0.62,
       radius,
+      intensity,
     };
     n++;
   }
@@ -200,9 +217,10 @@ export function packNebulaInstances(
     outCenter[i * 3] = n.x;
     outCenter[i * 3 + 1] = n.y;
     outCenter[i * 3 + 2] = n.z;
-    outColor[i * 3] = n.r;
-    outColor[i * 3 + 1] = n.g;
-    outColor[i * 3 + 2] = n.b;
+    const gain = Number.isFinite(n.intensity) ? Math.max(0.38, Math.min(1, n.intensity)) : 1;
+    outColor[i * 3] = n.r * gain;
+    outColor[i * 3 + 1] = n.g * gain;
+    outColor[i * 3 + 2] = n.b * gain;
     outRadius[i] = n.radius;
   }
 }

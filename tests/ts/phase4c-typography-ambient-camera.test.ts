@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   AMBIENT_DUST_COUNT,
   AMBIENT_DUST_MAX,
+  AMBIENT_DUST_VERTEX_SHADER,
   AMBIENT_NEBULA_MAX,
   AMBIENT_NEBULA_VERTEX_SHADER,
   DEFAULT_THEME_CONFIG,
@@ -188,7 +192,7 @@ describe('Fase 4C · vacío vivo y acabado óptico', () => {
       generatedAt: 0,
     };
     const nebulae = Array.from({ length: AMBIENT_NEBULA_MAX }, () => ({
-      x: 0, y: 0, z: 0, r: 0, g: 0, b: 0, radius: 1,
+      x: 0, y: 0, z: 0, r: 0, g: 0, b: 0, radius: 1, intensity: 1,
     }));
     const n = buildAmbientNebulae(dataset, nebulae);
     assert.ok(n <= AMBIENT_NEBULA_MAX);
@@ -227,5 +231,103 @@ describe('Fase 4C · vacío vivo y acabado óptico', () => {
     store.set(SANDBOX_PREFS_KEY, JSON.stringify({ ...defaults, ambientVoid: 0.12 }));
     const loaded = loadSandboxPrefs(mockStorage);
     assert.equal(loaded.ambientVoid, 0.12);
+  });
+
+  it('el polvo cubre los 8 octantes y el shader lo envuelve en torno a la cámara', () => {
+    const layoutRadius = 260;
+    const dust = buildAmbientDust(AMBIENT_DUST_COUNT, layoutRadius, 202610);
+    const octants = new Uint32Array(8);
+    let maxAbs = 0;
+    for (let i = 0; i < dust.count; i++) {
+      const x = dust.positions[i * 3]!;
+      const y = dust.positions[i * 3 + 1]!;
+      const z = dust.positions[i * 3 + 2]!;
+      maxAbs = Math.max(maxAbs, Math.abs(x), Math.abs(y), Math.abs(z));
+      const oct = (x >= 0 ? 1 : 0) | (y >= 0 ? 2 : 0) | (z >= 0 ? 4 : 0);
+      octants[oct] = (octants[oct] ?? 0) + 1;
+    }
+    const minShare = dust.count * 0.08;
+    for (let o = 0; o < 8; o++) {
+      assert.ok((octants[o] ?? 0) >= minShare, `octante ${o} tiene ${octants[o]} partículas`);
+    }
+    assert.ok(maxAbs >= layoutRadius * 1.55, `extensión del polvo ${maxAbs} < ${layoutRadius * 1.55}`);
+
+    assert.equal(AMBIENT_DUST_VERTEX_SHADER.includes('uCamTarget'), true);
+    assert.equal(AMBIENT_DUST_VERTEX_SHADER.includes('uCamDist'), true);
+    assert.equal(AMBIENT_DUST_VERTEX_SHADER.includes('uLayoutRadius'), true);
+    assert.equal(AMBIENT_DUST_VERTEX_SHADER.includes('mod('), true);
+    assert.equal(AMBIENT_DUST_VERTEX_SHADER.includes('uLayoutRadius * 3.2'), true);
+    assert.equal(AMBIENT_DUST_VERTEX_SHADER.includes('uCamDist * 2.4'), true);
+    assert.equal(
+      AMBIENT_DUST_VERTEX_SHADER.includes('mod(aPos - uCamTarget + halfBox, boxSize) - halfBox + uCamTarget')
+        || AMBIENT_DUST_VERTEX_SHADER.includes('mod(p - uCamTarget + vec3(halfBox), vec3(boxSize))'),
+      true,
+    );
+  });
+
+  it('las nebulosas L0 recortan el radio y normalizan intensidad', () => {
+    const buffers = allocateSimulationBuffers(8, 0, 3);
+    for (let i = 0; i < 8; i++) {
+      buffers.nodeClusterL0[i] = i < 7 ? 0 : 1;
+      buffers.nodePositions[i * 3] = i < 7 ? i : 180;
+      buffers.nodePositions[i * 3 + 1] = 0;
+      buffers.nodePositions[i * 3 + 2] = 0;
+    }
+    buffers.clusterRadii[0] = 18;
+    buffers.clusterRadii[1] = 220;
+    buffers.clusterColorsRgb[0] = 0.7;
+    buffers.clusterColorsRgb[1] = 0.3;
+    buffers.clusterColorsRgb[2] = 0.4;
+    buffers.clusterColorsRgb[3] = 0.9;
+    buffers.clusterColorsRgb[4] = 0.5;
+    buffers.clusterColorsRgb[5] = 0.2;
+    const cluster = (k: number): FieldCluster => ({
+      index: k,
+      id: `c${k}`,
+      label: `C${k}`,
+      sourceType: 'leiden',
+      colorHex: '#88aaff',
+      colorRgb: [0.5, 0.6, 1],
+      centroid: [0, 0, 0],
+      attractorStrength: 1,
+      radius: 12,
+      memberCount: 4,
+      enabled: true,
+    });
+    const dataset: GraphDataset = {
+      schemaVersion: 1,
+      datasetId: 'synth-nebula',
+      nodes: [],
+      edges: [],
+      clusters: [cluster(0), cluster(1), cluster(2)],
+      buffers,
+      generatedAt: 0,
+    };
+    const layoutRadius = 260;
+    const nebulae = Array.from({ length: AMBIENT_NEBULA_MAX }, () => ({
+      x: 0, y: 0, z: 0, r: 0, g: 0, b: 0, radius: 1, intensity: 1,
+    }));
+    const n = buildAmbientNebulae(dataset, nebulae, layoutRadius);
+    assert.equal(n, 2);
+    const cap = layoutRadius * 0.42;
+    for (let i = 0; i < n; i++) {
+      const neb = nebulae[i]!;
+      assert.ok(neb.radius >= 28, `radio ${neb.radius} < 28`);
+      assert.ok(neb.radius <= cap + 1e-6, `radio ${neb.radius} > ${cap}`);
+      assert.ok(neb.intensity > 0 && neb.intensity <= 1);
+    }
+    const dense = nebulae.find((neb) => neb.x > 50);
+    const compact = nebulae.find((neb) => neb.x <= 50);
+    assert.ok(dense && compact);
+    assert.ok(dense!.radius <= cap);
+    assert.ok(dense!.intensity <= compact!.intensity + 1e-6);
+  });
+
+  it('el manifiesto del plugin permite iOS (isDesktopOnly: false)', () => {
+    const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+    const pluginManifest = JSON.parse(readFileSync(join(root, 'apps/obsidian-plugin/manifest.json'), 'utf8')) as {
+      isDesktopOnly?: boolean;
+    };
+    assert.equal(pluginManifest.isDesktopOnly, false);
   });
 });
