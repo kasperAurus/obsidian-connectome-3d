@@ -11,6 +11,14 @@ import {
   type WorkerOutboundMsg,
 } from '../../packages/core-graph/src/index.ts';
 
+import {
+  clearSandboxPrefs,
+  getDefaultSandboxPrefs,
+  loadSandboxPrefs,
+  SANDBOX_PREFS_KEY,
+  saveSandboxPrefs,
+} from '../../apps/sandbox/src/prefs.ts';
+
 function makeTinyDataset(): GraphDataset {
   const buffers = allocateSimulationBuffers(4, 3, 2);
   buffers.edgeSources.set([0, 1, 2]);
@@ -149,15 +157,53 @@ describe('Sliders suaves · coalescing rAF y filtros puros de GPU', () => {
     driver.dispose();
   });
 
-  it('conserva exactamente los valores predeterminados visuales de Fase 3B', () => {
-    assert.equal(DEFAULT_THEME_CONFIG.edgeBundling, 0.68);
-    assert.equal(DEFAULT_THEME_CONFIG.leafOrbit, 0.80);
-    assert.equal(DEFAULT_THEME_CONFIG.edgeThinning, 0.70);
-    assert.equal(DEFAULT_THEME_CONFIG.edgeCurvature, 1.05);
-    assert.equal(DEFAULT_THEME_CONFIG.edgeWidth, 0.72);
-    assert.equal(DEFAULT_THEME_CONFIG.restBrightness, 0.38);
-    assert.equal(DEFAULT_THEME_CONFIG.colorSaturation, 1.18);
-    assert.equal(DEFAULT_THEME_CONFIG.opacity, 0.88);
+  it('conserva exactamente los valores predeterminados del preset bloqueado', () => {
+    assert.equal(DEFAULT_THEME_CONFIG.edgeBundling, 0.90);
+    assert.equal(DEFAULT_THEME_CONFIG.leafOrbit, 0.00);
+    assert.equal(DEFAULT_THEME_CONFIG.edgeThinning, 1.00);
+    assert.equal(DEFAULT_THEME_CONFIG.edgeCurvature, 1.40);
+    assert.equal(DEFAULT_THEME_CONFIG.edgeWidth, 1.18);
+    assert.equal(DEFAULT_THEME_CONFIG.restBrightness, 1.00);
+    assert.equal(DEFAULT_THEME_CONFIG.colorSaturation, 1.80);
+    assert.equal(DEFAULT_THEME_CONFIG.opacity, 1.00);
+    assert.equal(DEFAULT_THEME_CONFIG.fogDensity, 0.49);
     assert.equal(DEFAULT_THEME_CONFIG.visualTheme, 'cosmic');
+  });
+
+  it('persiste, valida y restaura preferencias del sandbox en localStorage', () => {
+    const store = new Map<string, string>();
+    const mockStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+    };
+
+    const defaults = getDefaultSandboxPrefs();
+    assert.equal(defaults.ka, 0.80);
+    assert.equal(defaults.kr, 60.0);
+    assert.equal(defaults.gamma1, 2.00);
+    assert.equal(defaults.thetaCold, 1.35);
+    assert.equal(defaults.ktax, 0.030);
+    assert.equal(defaults.edgeBudget, 1.00);
+    assert.equal(defaults.minEdgeWeight, 0.00);
+
+    const custom = { ...defaults, colorPalette: 'holo-neuronal' as const, edgeCurvature: 0.95, kr: 42.5 };
+    saveSandboxPrefs(custom, mockStorage);
+    assert.ok(store.has(SANDBOX_PREFS_KEY));
+
+    const loaded = loadSandboxPrefs(mockStorage);
+    assert.equal(loaded.colorPalette, 'holo-neuronal');
+    assert.equal(loaded.edgeCurvature, 0.95);
+    assert.equal(loaded.kr, 42.5);
+
+    // JSON corrupto cae con seguridad a los defaults
+    store.set(SANDBOX_PREFS_KEY, '{corrupt');
+    assert.deepEqual(loadSandboxPrefs(mockStorage), defaults);
+
+    // clearSandboxPrefs restaura limpio
+    saveSandboxPrefs(custom, mockStorage);
+    clearSandboxPrefs(mockStorage);
+    assert.equal(store.has(SANDBOX_PREFS_KEY), false);
+    assert.deepEqual(loadSandboxPrefs(mockStorage), defaults);
   });
 });

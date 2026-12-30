@@ -23,7 +23,7 @@ export type SphereStyle = 0 | 1 | 2 | 3 | 4 | 5;
 
 export type VisualThemeId = 'obsidian' | 'cosmic' | 'metallic' | 'blackhole';
 
-export type ColorPaletteMode = 'cosmic' | 'metallic' | 'stellar' | 'oklch';
+export type ColorPaletteMode = 'cosmic' | 'metallic' | 'stellar' | 'oklch' | 'holo-neuronal' | 'sinapsis-bio';
 
 export type LayoutMode = 'organic' | 'galactic';
 
@@ -272,6 +272,18 @@ export interface GraphThemeConfig {
   leafOrbit?: number;
   /** Aligerado de capilares de hoja en zoom Macro. */
   edgeThinning?: number;
+  /** Jerarquía gravitacional de hubs y rim Fresnel holográfico. */
+  hubHierarchy?: number;
+  /** Intensidad de pulsos sinápticos ambientales en GPU. */
+  synapticPulse?: number;
+  /** Opacidad de anillos/campos holográficos en Macro. */
+  holoRings?: number;
+  /** Atenuación atmosférica detrás del plano focal. */
+  depthAttenuation?: number;
+  /** Bloom selectivo HDR (0 = ruta exacta de Fase 3B). */
+  bloom?: number;
+  /** Umbral de luma para el bright-pass del bloom. */
+  bloomThreshold?: number;
 }
 
 export interface TopologySimConfig {
@@ -414,15 +426,15 @@ export interface ISimulationDriver {
 }
 
 export const DEFAULT_TOPOLOGY_CONFIG: TopologySimConfig = {
-  ka: 0.60,
-  kr: 30.0,
+  ka: 0.80,
+  kr: 60.0,
   epsR: 1.8,
   kg: 0.24,
-  gamma1: 1.25,
+  gamma1: 2.00,
   gamma0: 2.25,
   thetaHot: 1.00,
-  thetaCold: 0.80,
-  ktax: 0.014,
+  thetaCold: 1.35,
+  ktax: 0.030,
   kAnchor: 0.45,
   maxDisp: 8.0,
   maxTicksGenesis: 320,
@@ -441,7 +453,7 @@ export const DEFAULT_CAMERA_STATE: CameraState = {
 };
 
 export const DEFAULT_FILTER_STATE: GraphFilterState = {
-  minEdgeWeight: 0.28,
+  minEdgeWeight: 0.00,
   enabledClusterIds: null,
   focusMode: 'global',
   focusNodeIndex: null,
@@ -459,13 +471,13 @@ export const DEFAULT_FILTER_STATE: GraphFilterState = {
   roiClusterIndices: [],
   radarMode: false,
   pathNodeIndices: [],
-  edgeBudget: 0.90,
+  edgeBudget: 1.00,
 };
 
 export const DEFAULT_THEME_CONFIG: GraphThemeConfig = {
   backgroundColorHex: '#000000',
   useAdditiveBlending: true,
-  edgeCurvature: 1.05,
+  edgeCurvature: 1.40,
   globalOpacityRange: [0.06, 0.30],
   focusOpacityRange: [0.86, 1.0],
   nodeSizeRange: [0.68, 3.8],
@@ -477,25 +489,31 @@ export const DEFAULT_THEME_CONFIG: GraphThemeConfig = {
   sphereStyle: 1,
   nodeSizeScale: 1.0,
   hubScale: 1.0,
-  restBrightness: 0.38,
-  colorSaturation: 1.18,
-  opacity: 0.88,
-  fogDensity: 0.42,
+  restBrightness: 1.00,
+  colorSaturation: 1.80,
+  opacity: 1.00,
+  fogDensity: 0.49,
   lodDebug: false,
   baseDpr: 2.0,
   injectPulse: 0.0,
   visualTheme: 'cosmic',
   galaxiaEstelar: false,
   hdrExposure: 1.08,
-  edgeWidth: 0.72,
+  edgeWidth: 1.18,
   edgeHierarchy: 0.72,
   edgeColorVar: 0.55,
   hdrCoreSoften: 1.05,
   colorPalette: 'cosmic',
   coreGradient: 0.78,
-  edgeBundling: 0.68,
-  leafOrbit: 0.80,
-  edgeThinning: 0.70,
+  edgeBundling: 0.90,
+  leafOrbit: 0.00,
+  edgeThinning: 1.00,
+  hubHierarchy: 0.60,
+  synapticPulse: 0.45,
+  holoRings: 0.50,
+  depthAttenuation: 0.45,
+  bloom: 0.40,
+  bloomThreshold: 0.85,
   defaultClusterPalette: [
     '#D91E36',
     '#1D56E8',

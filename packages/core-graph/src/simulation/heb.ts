@@ -205,7 +205,7 @@ export function computeHierarchicalEdgeBundling(
   const out2 = options?.outControlPoints2;
   if (!out2 || out2.length < edgeCount * 3) return;
 
-  const bundling = clamp01(options?.edgeBundling ?? 0);
+  const bundling = Math.max(0, Math.min(1.6, options?.edgeBundling ?? 0));
   if (bundling <= 1e-8) {
     // Cúbica degenerada = curva cuadrática actual (C1 = C2 = control cuadrático).
     out2.set(outControlPoints.subarray(0, edgeCount * 3));
@@ -329,7 +329,11 @@ export function deterministicCentroidNormal(
 
 const normalScratch = new Float32Array(3);
 
-function holtenSmooth(count: number): void {
+const sm2X = new Float32Array(POLY_MAX);
+const sm2Y = new Float32Array(POLY_MAX);
+const sm2Z = new Float32Array(POLY_MAX);
+
+function holtenSmooth(count: number, extraBlend = 0): void {
   smX[0] = polyX[0]!;
   smY[0] = polyY[0]!;
   smZ[0] = polyZ[0]!;
@@ -340,6 +344,25 @@ function holtenSmooth(count: number): void {
     smX[k] = (polyX[k - 1]! + polyX[k]! + polyX[k + 1]!) / 3;
     smY[k] = (polyY[k - 1]! + polyY[k]! + polyY[k + 1]!) / 3;
     smZ[k] = (polyZ[k - 1]! + polyZ[k]! + polyZ[k + 1]!) / 3;
+  }
+  if (extraBlend > 1e-6) {
+    // Pasada adicional de suavizado Holten para bundling > 1.0 (haces más densos y cohesivos)
+    sm2X[0] = smX[0]!;
+    sm2Y[0] = smY[0]!;
+    sm2Z[0] = smZ[0]!;
+    sm2X[count - 1] = smX[count - 1]!;
+    sm2Y[count - 1] = smY[count - 1]!;
+    sm2Z[count - 1] = smZ[count - 1]!;
+    for (let k = 1; k < count - 1; k++) {
+      sm2X[k] = (smX[k - 1]! + smX[k]! + smX[k + 1]!) / 3;
+      sm2Y[k] = (smY[k - 1]! + smY[k]! + smY[k + 1]!) / 3;
+      sm2Z[k] = (smZ[k - 1]! + smZ[k]! + smZ[k + 1]!) / 3;
+    }
+    for (let k = 1; k < count - 1; k++) {
+      smX[k] = mix1(smX[k]!, sm2X[k]!, extraBlend);
+      smY[k] = mix1(smY[k]!, sm2Y[k]!, extraBlend);
+      smZ[k] = mix1(smZ[k]!, sm2Z[k]!, extraBlend);
+    }
   }
 }
 
@@ -425,6 +448,83 @@ function fitCubicLeastSquares(
 
 const c1Scratch = new Float32Array(3);
 const c2Scratch = new Float32Array(3);
+
+function softClampMag(len: number, knee: number, limit: number): number {
+  if (len <= knee || limit <= knee + 1e-6) return len;
+  const span = limit - knee;
+  const excess = len - knee;
+  return knee + span * (excess / (excess + span));
+}
+
+function softClampAxial(val: number, lo: number, hi: number): number {
+  if (val > hi) {
+    const span = Math.max(0.05, (hi - lo) * 0.22);
+    const ex = val - hi;
+    return hi + span * (ex / (ex + span));
+  }
+  if (val < lo) {
+    const span = Math.max(0.05, (hi - lo) * 0.22);
+    const ex = lo - val;
+    return lo - span * (ex / (ex + span));
+  }
+  return val;
+}
+
+/**
+ * Amortiguación C¹ suave del sobreimpulso de puntos de control cúbicos (Runge overshoot)
+ * para garantizar arcos exteriores orgánicos sin horquillas ni quiebres de 90° incluso
+ * con curvatura 1.40 y bundling 0.90.
+ */
+export function dampCubicControlPoints(
+  p0x: number,
+  p0y: number,
+  p0z: number,
+  p3x: number,
+  p3y: number,
+  p3z: number,
+  c1: Float32Array,
+  c2: Float32Array,
+): void {
+  const vx = p3x - p0x;
+  const vy = p3y - p0y;
+  const vz = p3z - p0z;
+  const chordLen = Math.hypot(vx, vy, vz);
+  if (chordLen < 1e-6) return;
+
+  const invLen = 1 / chordLen;
+  const ux = vx * invLen;
+  const uy = vy * invLen;
+  const uz = vz * invLen;
+
+  const dampOne = (
+    cx: number,
+    cy: number,
+    cz: number,
+    ctrl: Float32Array,
+    isSecond: boolean,
+  ): void => {
+    const dx = ctrl[0]! - cx;
+    const dy = ctrl[1]! - cy;
+    const dz = ctrl[2]! - cz;
+    const ax = dx * ux + dy * uy + dz * uz;
+    const px = dx - ux * ax;
+    const py = dy - uy * ax;
+    const pz = dz - uz * ax;
+
+    const pLen = Math.hypot(px, py, pz);
+    const pScale = pLen > 1e-6 ? softClampMag(pLen, chordLen * 0.48, chordLen * 0.84) / pLen : 1;
+    const minAx = isSecond ? -chordLen * 0.46 : -chordLen * 0.24;
+    const maxAx = isSecond ? chordLen * 0.24 : chordLen * 0.46;
+    const axClamped = softClampAxial(ax, minAx, maxAx);
+
+    ctrl[0] = cx + ux * axClamped + px * pScale;
+    ctrl[1] = cy + uy * axClamped + py * pScale;
+    ctrl[2] = cz + uz * axClamped + pz * pScale;
+  };
+
+  dampOne(p0x + vx / 3, p0y + vy / 3, p0z + vz / 3, c1, false);
+  dampOne(p0x + (2 * vx) / 3, p0y + (2 * vy) / 3, p0z + (2 * vz) / 3, c2, true);
+}
 
 function computeCubicControlPoints(
   edgeCount: number,
@@ -527,10 +627,47 @@ function computeCubicControlPoints(
       continue;
     }
 
-    holtenSmooth(polyCount);
+    const extraT = edgeBundling > 1.0 ? clamp01((edgeBundling - 1.0) / 0.6) : 0;
+    holtenSmooth(polyCount, extraT);
     fitCubicLeastSquares(polyCount, p0x, p0y, p0z, p3x, p3y, p3z, c1Scratch, c2Scratch);
 
-    const s = edgeBundling * (1 - 0.35 * clamp01(w));
+    if (extraT > 1e-6) {
+      // Cohesión extra en [1.0..1.6]: compacta C1/C2 hacia la columna vertebral compartida del tracto
+      const tighten = extraT * 0.44;
+      let sp1x: number;
+      let sp1y: number;
+      let sp1z: number;
+      let sp2x: number;
+      let sp2y: number;
+      let sp2z: number;
+      if (polyCount === 5) {
+        sp1x = mix1(polyX[1]!, polyX[2]!, 0.55);
+        sp1y = mix1(polyY[1]!, polyY[2]!, 0.55);
+        sp1z = mix1(polyZ[1]!, polyZ[2]!, 0.55);
+        sp2x = mix1(polyX[3]!, polyX[2]!, 0.55);
+        sp2y = mix1(polyY[3]!, polyY[2]!, 0.55);
+        sp2z = mix1(polyZ[3]!, polyZ[2]!, 0.55);
+      } else {
+        sp1x = polyX[1]!;
+        sp1y = polyY[1]!;
+        sp1z = polyZ[1]!;
+        sp2x = polyX[2]!;
+        sp2y = polyY[2]!;
+        sp2z = polyZ[2]!;
+      }
+      c1Scratch[0] = mix1(c1Scratch[0]!, sp1x, tighten);
+      c1Scratch[1] = mix1(c1Scratch[1]!, sp1y, tighten);
+      c1Scratch[2] = mix1(c1Scratch[2]!, sp1z, tighten);
+      c2Scratch[0] = mix1(c2Scratch[0]!, sp2x, tighten);
+      c2Scratch[1] = mix1(c2Scratch[1]!, sp2y, tighten);
+      c2Scratch[2] = mix1(c2Scratch[2]!, sp2z, tighten);
+    }
+
+    dampCubicControlPoints(p0x, p0y, p0z, p3x, p3y, p3z, c1Scratch, c2Scratch);
+
+    const baseBundling = Math.min(1.0, edgeBundling);
+    const baseS = baseBundling * (1 - 0.35 * clamp01(w));
+    const s = extraT > 1e-6 ? Math.min(1.0, baseS + (1.0 - baseS) * extraT * 0.65) : baseS;
     const chord1x = p0x + (p3x - p0x) / 3;
     const chord1y = p0y + (p3y - p0y) / 3;
     const chord1z = p0z + (p3z - p0z) / 3;

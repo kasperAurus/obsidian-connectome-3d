@@ -1,5 +1,6 @@
 import { rgbNormalizedToHex } from '../buffers';
 import {
+  DEFAULT_THEME_CONFIG,
   DEFAULT_TOPOLOGY_CONFIG,
   NodeFlag,
   type AuditReport,
@@ -14,7 +15,12 @@ import { runTopologicalAudit } from './audit';
 import type { BarnesHutDriverCallbacks } from './driver';
 import { computeHierarchicalEdgeBundling, updateClusterCentroids } from './heb';
 import { applyLeafOrbits } from './leaf-orbits';
-import { createDeterministicRng, runHierarchicalLeiden, runRecursiveLeidenSplit } from './leiden';
+import {
+  DEFAULT_SIM_SEED,
+  fillDeterministicSpherePositions,
+  runHierarchicalLeiden,
+  runRecursiveLeidenSplit,
+} from './leiden';
 import { stepLinLogPhysics, type LinLogSimulationState } from './linlog';
 import { FlatOctreePool } from './octree';
 import { computeOklchPalette } from './oklch';
@@ -30,6 +36,8 @@ export interface FallbackDriverOptions {
   callbacks?: BarnesHutDriverCallbacks;
   hasSnapshot?: boolean;
   seed?: number;
+  leafOrbit?: number;
+  edgeBundling?: number;
 }
 
 /**
@@ -53,8 +61,8 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
   private disposed = false;
   private _state: SimulationState = 'idle';
   private _energy = 0;
-  private leafOrbit = 0.80;
-  private edgeBundling = 0.68;
+  private leafOrbit = DEFAULT_THEME_CONFIG.leafOrbit ?? 0.00;
+  private edgeBundling = DEFAULT_THEME_CONFIG.edgeBundling ?? 0.90;
   private preOrbitPositions: Float32Array | null = null;
   private layoutVisualsTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingLeafOrbitDirty = false;
@@ -64,7 +72,9 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
     this.config = { ...DEFAULT_TOPOLOGY_CONFIG, ...options.config };
     this.callbacks = options.callbacks ?? {};
     this.hasSnapshot = options.hasSnapshot ?? false;
-    this.seed = options.seed ?? 202650;
+    this.seed = options.seed ?? DEFAULT_SIM_SEED;
+    if (options.leafOrbit !== undefined) this.leafOrbit = options.leafOrbit;
+    if (options.edgeBundling !== undefined) this.edgeBundling = options.edgeBundling;
   }
 
   public get state(): SimulationState {
@@ -484,24 +494,40 @@ export class FallbackMainThreadDriver implements ISimulationDriver {
     this.callbacks.onAuditReport?.(report);
   }
 
-  public resetToChaos(): void {
+  public resetToChaos(seed?: number): void {
     if (!this.simState) return;
-    const rng = createDeterministicRng(Date.now() & 0xffffffff);
+    fillDeterministicSpherePositions(
+      this.simState.positions,
+      this.simState.nodeFlags,
+      this.simState.nodeCount,
+      seed ?? this.seed,
+    );
     for (let i = 0; i < this.simState.nodeCount; i++) {
       const fl = this.simState.nodeFlags[i]!;
-      if ((fl & NodeFlag.PINNED) !== 0 || (fl & NodeFlag.FUTURE) !== 0) continue;
-      const u = rng() * 2 - 1;
-      const th = rng() * Math.PI * 2;
-      const rp = Math.sqrt(Math.max(0, 1 - u * u));
-      const r = 105 * Math.cbrt(rng());
-      this.simState.positions[i * 3] = Math.cos(th) * rp * r;
-      this.simState.positions[i * 3 + 1] = u * r;
-      this.simState.positions[i * 3 + 2] = Math.sin(th) * rp * r;
-      this.simState.temperatures[i] = 1.0;
+      this.simState.temperatures[i] = (fl & NodeFlag.PINNED) !== 0 ? 0.0 : 1.0;
     }
+    this.simState.anchorPositions.set(this.simState.positions);
+    this.simState.forces.fill(0);
+    this.simState.prevForces.fill(0);
+    const { vaultCenter } = updateClusterCentroids(
+      this.simState.nodeCount,
+      this.simState.positions,
+      this.simState.nodeFlags,
+      this.simState.clusterL1,
+      this.simState.clusterL0,
+      this.simState.countL1,
+      this.simState.countL0,
+      this.simState.centroidsL1,
+      this.simState.centroidsL0,
+    );
+    this.simState.vaultCenter = vaultCenter;
+    this.simState.globalSpeed = 0.8;
     this.simState.tick = 0;
+    this.simState.maxTicks = Math.min(220, this.config.maxTicksGenesis);
     this.simState.calmTicks = 0;
+    this.simState.isIncremental = false;
     this.simState.state = 'running';
+    this.preOrbitPositions = null;
     this.scheduleStep();
   }
 

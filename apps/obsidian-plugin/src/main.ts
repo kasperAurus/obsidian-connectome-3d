@@ -1,4 +1,4 @@
-import type { FocusMode, LensMode, SphereStyle, VisualThemeId } from '@core-graph';
+import type { ColorPaletteMode, FocusMode, LensMode, SphereStyle, VisualThemeId } from '@core-graph';
 import { Plugin, type WorkspaceLeaf } from 'obsidian';
 import { ConnectomeGraphView, VIEW_TYPE_CONNECTOME } from './view';
 
@@ -24,6 +24,13 @@ export interface ConnectomePluginSettings {
   breathingEnabled: boolean;
   showSynapticPulses: boolean;
   visualTheme: VisualThemeId;
+  colorPalette: ColorPaletteMode;
+  hubHierarchy: number;
+  synapticPulse: number;
+  holoRings: number;
+  depthAttenuation: number;
+  bloom: number;
+  bloomThreshold: number;
   galaxiaEstelar: boolean;
   // Lentes y foco
   lensMode: LensMode;
@@ -60,6 +67,13 @@ export const DEFAULT_CONNECTOME_SETTINGS: ConnectomePluginSettings = {
   breathingEnabled: true,
   showSynapticPulses: true,
   visualTheme: 'cosmic',
+  colorPalette: 'cosmic',
+  hubHierarchy: 0.60,
+  synapticPulse: 0.45,
+  holoRings: 0.50,
+  depthAttenuation: 0.45,
+  bloom: 0.40,
+  bloomThreshold: 0.85,
   galaxiaEstelar: false,
   lensMode: 'topics',
   focusMode: 'global',

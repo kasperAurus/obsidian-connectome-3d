@@ -43,7 +43,9 @@ export {
   type RealAndFullCsr,
 } from './simulation/weights';
 export {
+  DEFAULT_SIM_SEED,
   createDeterministicRng,
+  fillDeterministicSpherePositions,
   runLeidenSingleLevel,
   runHierarchicalLeiden,
   runRecursiveLeidenSplit,
@@ -57,6 +59,7 @@ export { FlatOctreePool } from './simulation/octree';
 export {
   updateClusterCentroids,
   computeHierarchicalEdgeBundling,
+  dampCubicControlPoints,
   deterministicCentroidNormal,
   evalCubicBezier,
   evalQuadraticMid,
@@ -72,6 +75,7 @@ export {
   type LeafOrbitResult,
 } from './simulation/leaf-orbits';
 export {
+  computeOrbitalZoneTargets,
   stepLinLogPhysics,
   type LinLogSimulationState,
   type StepPhysicsResult,
@@ -105,6 +109,10 @@ export {
   WIRE_FRAGMENT_SHADER,
   TONEMAP_VERTEX_SHADER,
   TONEMAP_FRAGMENT_SHADER,
+  RING_VERTEX_SHADER,
+  RING_FRAGMENT_SHADER,
+  BLOOM_BRIGHT_FRAGMENT_SHADER,
+  BLOOM_BLUR_FRAGMENT_SHADER,
 } from './renderer/shaders';
 export { WebGL2RendererBackend } from './renderer/webgl2-backend';
 export {
@@ -135,14 +143,42 @@ export {
   lerpRgb,
   sampleCoreToThreadGradient,
   isNonPastelRgb,
+  bloomSoftKneeWeight,
+  composeBloomedHdr,
+  tonemapPeak,
+  depthAttenuationT,
+  depthBrightnessFactor,
 } from './visual/hdr';
 export {
   getVisualPalette,
+  getColorPalette,
   applyVisualPalette,
+  applyColorPalette,
   getBlackHoleThemeConfig,
   visualThemeIndex,
+  resolveEffectivePaletteMode,
+  resolveNoPastel,
+  resolveHoloBackground,
+  resolveThemePalette,
+  HOLO_NEURONAL_PALETTE,
+  SINAPSIS_BIO_PALETTE,
+  HOLO_GOLD_ACCENT,
   type BlackHoleThemeConfig,
 } from './visual/palettes';
+export {
+  hubCentrality,
+  hubWeight,
+  holoRingOpacity,
+  resolveClusterRingRadius,
+  computeMeanNodeCentroidDistance,
+  phase3cUniformValues,
+  fillHoloRingVertices,
+  HOLO_RING_SEGMENTS,
+  HOLO_RING_MAX_CLUSTERS,
+  HOLO_RING_VERTEX_STRIDE,
+  HOLO_RING_MAX_VERTS,
+  type Phase3cUniformValues,
+} from './visual/holo-rings';
 export {
   createValueCoalescer,
   type ValueCoalescer,

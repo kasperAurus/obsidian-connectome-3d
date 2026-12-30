@@ -1,4 +1,5 @@
 import {
+  DEFAULT_THEME_CONFIG,
   DEFAULT_TOPOLOGY_CONFIG,
   NodeFlag,
   type TopologySimConfig,
@@ -7,7 +8,12 @@ import {
 import { runTopologicalAudit } from './audit';
 import { computeHierarchicalEdgeBundling, updateClusterCentroids } from './heb';
 import { applyLeafOrbits } from './leaf-orbits';
-import { createDeterministicRng, runHierarchicalLeiden, runRecursiveLeidenSplit } from './leiden';
+import {
+  DEFAULT_SIM_SEED,
+  fillDeterministicSpherePositions,
+  runHierarchicalLeiden,
+  runRecursiveLeidenSplit,
+} from './leiden';
 import { stepLinLogPhysics, type LinLogSimulationState } from './linlog';
 import { FlatOctreePool } from './octree';
 import { computeOklchPalette } from './oklch';
@@ -327,7 +333,7 @@ function runCommunitiesForActive(active: ActiveWorkerSim): void {
 function handleInitGraph(msg: Extract<WorkerInboundMsg, { type: 'INIT_GRAPH' }>): void {
   stopLoop();
   const config: TopologySimConfig = { ...DEFAULT_TOPOLOGY_CONFIG, ...msg.config };
-  const seed = msg.seed ?? 202650;
+  const seed = msg.seed ?? DEFAULT_SIM_SEED;
 
   const csrData = buildCsrAndMasses(
     msg.nodeCount,
@@ -393,8 +399,8 @@ function handleInitGraph(msg: Extract<WorkerInboundMsg, { type: 'INIT_GRAPH' }>)
     seed,
     paused: false,
     sparePositionBuffer: null,
-    leafOrbit: msg.leafOrbit ?? 0.80,
-    edgeBundling: msg.edgeBundling ?? 0.68,
+    leafOrbit: msg.leafOrbit ?? DEFAULT_THEME_CONFIG.leafOrbit ?? 0.00,
+    edgeBundling: msg.edgeBundling ?? DEFAULT_THEME_CONFIG.edgeBundling ?? 0.90,
     preOrbitPositions: null,
     orbitsApplied: false,
   };
@@ -566,20 +572,27 @@ workerScope.onmessage = (event: MessageEvent<WorkerInboundMsg>): void => {
     case 'CHAOS': {
       if (!sim) return;
       stopLoop();
-      const rng = createDeterministicRng(msg.seed ?? ((Date.now() & 0xffffffff) ^ sim.nodeCount));
+      const chaosSeed = msg.seed ?? sim.seed;
+      fillDeterministicSpherePositions(sim.positions, sim.nodeFlags, sim.nodeCount, chaosSeed);
       for (let i = 0; i < sim.nodeCount; i++) {
         const fl = sim.nodeFlags[i]!;
-        if ((fl & NodeFlag.PINNED) !== 0 || (fl & NodeFlag.FUTURE) !== 0) continue;
-        const u = rng() * 2 - 1;
-        const th = rng() * Math.PI * 2;
-        const rp = Math.sqrt(Math.max(0, 1 - u * u));
-        const r = 110 * Math.cbrt(rng());
-        sim.positions[i * 3] = Math.cos(th) * rp * r;
-        sim.positions[i * 3 + 1] = u * r;
-        sim.positions[i * 3 + 2] = Math.sin(th) * rp * r;
-        sim.temperatures[i] = 1.0;
+        sim.temperatures[i] = (fl & NodeFlag.PINNED) !== 0 ? 0.0 : 1.0;
       }
+      sim.anchorPositions.set(sim.positions);
+      sim.forces.fill(0);
       sim.prevForces.fill(0);
+      const { vaultCenter } = updateClusterCentroids(
+        sim.nodeCount,
+        sim.positions,
+        sim.nodeFlags,
+        sim.clusterL1,
+        sim.clusterL0,
+        sim.countL1,
+        sim.countL0,
+        sim.centroidsL1,
+        sim.centroidsL0,
+      );
+      sim.vaultCenter = vaultCenter;
       sim.tick = 0;
       sim.maxTicks = sim.config.maxTicksGenesis;
       sim.calmTicks = 0;

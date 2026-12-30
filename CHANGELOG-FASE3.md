@@ -117,3 +117,41 @@ escaneo automático de privacidad (0 datos/metadata personal en el diff) y valid
 | FPS en movimiento | pendiente | pendiente |
 | Tractos inter-campo legibles | pendiente | pendiente |
 | Hojas sin efecto erizo | pendiente | pendiente |
+
+## Fase 3C — Estética holográfica sci-fi
+
+- **Commit base:** `a8f03a46` (rama `cursor/phase3b-tractography-orbits-df36`)
+- **Rama:** `cursor/phase3c-holographic-shaders-6f83`
+- **Defaults Fase 2 / 3A / 3B y sliders rAF:** conservados. Con todos los controles 3C en `0` el render replica Fase 3B.
+
+### Cambios
+
+1. **Jerarquía gravitacional de hubs + rim Fresnel**
+   - Centralidad `c = clamp((aMeta.x - 0.52) / 1.10, 0, 1)` y `hubW = max(c, isHub ? 0.85 : 0, BRIDGE ? 0.55 : 0)`.
+   - Escala `× (1 + 0.22 · uHubHierarchy · hubW)` y luminancia `× (1 + 0.35 · uHubHierarchy · hubW²)` antes de la niebla.
+   - Rim Fresnel holográfico; en Agujero solo fuera del horizonte (`r > 0.66`) y refuerzo del anillo de fotones sin aclarar el núcleo.
+2. **Pulsos sinápticos GPU** (`uSynapticPulse`)
+   - Fase por arista, cabeza viajera y amplitud atenuada en Macro. Se omiten si ya hay pulso direccional, si `foc < 0.5` o si es `FUTURE_LINK`.
+3. **Anillos holográficos Macro** (`packages/core-graph/src/visual/holo-rings.ts`)
+   - 3 círculos por cluster (ecuatorial + dos inclinados 60°), 64 segmentos, ≤ 15 clusters, 1 draw call aditivo antes de las fibras.
+4. **Profundidad Z + bloom selectivo**
+   - `uDepthAtten` atenúa brillo y saturación detrás del plano focal, aditivo a la niebla existente.
+   - Bloom HDR a 1/4 de resolución (bright-pass con soft knee, Gauss separable 9-tap) sumado antes de la compresión de pico. `uBloom = 0` o float no soportado = ruta exacta de Fase 3B. Etiquetas 2D intactas.
+5. **Paletas** `holo-neuronal` y `sinapsis-bio` (16 slots no pastel). `colorPalette` explícito gana sobre `visualTheme`. Fondo `#03050a` si Holo Neuronal parte de `#000000`.
+6. **Controles:** selector Paleta (`Cósmica · OKLCH · Holo Neuronal · Sinapsis Bio`) y sliders rAF `Jerarquía de hubs`, `Pulsos sinápticos`, `Anillos holográficos`, `Profundidad atmosférica`, `Bloom selectivo`. Defaults: 0.60 / 0.45 / 0.50 / 0.45 / 0.40, umbral 0.85, paleta `cosmic`.
+
+### Verificación
+
+- `npm test`: 10/10 (fase 1) + 51/51 (TS, incluye 9 pruebas nuevas de Fase 3C) — 0 fallos.
+- `npm run build`: typecheck de core, plugin y sandbox + builds en verde.
+- Pruebas nuevas en `tests/ts/phase3c.test.ts`: defaults y paridad 3B, paletas, precedencia, curva de anillos, atenuación Z, bloom, centralidad y fuentes GLSL.
+- Privacidad: fixtures 100 % sintéticos; escaneo de `git diff a8f03a46..HEAD` = 0 datos personales.
+
+### Validación en vivo (Antigravity) — pendiente
+
+| Métrica | Antes (a8f03a46) | Después (Fase 3C) |
+| --- | --- | --- |
+| FPS en reposo | pendiente | pendiente |
+| FPS en movimiento | pendiente | pendiente |
+| Legibilidad de hubs / pulsos / anillos Macro | pendiente | pendiente |
+| Bloom sin quemar núcleos | pendiente | pendiente |

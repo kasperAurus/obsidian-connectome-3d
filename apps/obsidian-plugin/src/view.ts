@@ -17,6 +17,7 @@ import {
   type LensMode,
   type RoiBridgeDiagnostic,
   type SimulationState,
+  type ColorPaletteMode,
   type SphereStyle,
   type TopologySimConfig,
   type ValueCoalescerOptions,
@@ -179,7 +180,13 @@ export class ConnectomeGraphView extends ItemView {
         lodDebug: settings.lodDebug,
         visualTheme: settings.visualTheme ?? 'cosmic',
         galaxiaEstelar: settings.galaxiaEstelar ?? false,
-        colorPalette: settings.visualTheme === 'metallic' ? 'metallic' : 'cosmic',
+        colorPalette: settings.colorPalette ?? (settings.visualTheme === 'metallic' ? 'metallic' : 'cosmic'),
+        hubHierarchy: settings.hubHierarchy ?? 0.60,
+        synapticPulse: settings.synapticPulse ?? 0.45,
+        holoRings: settings.holoRings ?? 0.50,
+        depthAttenuation: settings.depthAttenuation ?? 0.45,
+        bloom: settings.bloom ?? 0.40,
+        bloomThreshold: settings.bloomThreshold ?? 0.85,
         edgeWidth: 0.72,
         edgeHierarchy: 0.72,
         edgeColorVar: 0.55,
@@ -1476,7 +1483,7 @@ export class ConnectomeGraphView extends ItemView {
       this.driver?.updateConfig?.({ thetaCold });
       this.queueSaveSettings({ thetaCold });
     }, { minIntervalMs: 32 });
-    addSlider(blkParams, 'Sesgo de campo (k_tax)', 0.0, 0.03, 0.001, settings.ktax, (v) => v.toFixed(3), (ktax) => {
+    addSlider(blkParams, 'Sesgo de campo (k_tax)', 0.0, 0.12, 0.001, settings.ktax, (v) => v.toFixed(3), (ktax) => {
       this.driver?.updateConfig?.({ ktax });
       this.queueSaveSettings({ ktax });
     }, { minIntervalMs: 32 });
@@ -1603,8 +1610,38 @@ export class ConnectomeGraphView extends ItemView {
       themeButtons.set(def.id, btn);
       this.registerDomEvent(btn, 'click', () => {
         themeButtons.forEach((b, id) => b.toggleClass('is-active', id === def.id));
-        this.engine?.updateTheme({ visualTheme: def.id });
-        this.queueSaveSettings({ visualTheme: def.id });
+        const currentPalette = this.engine?.getThemeConfig().colorPalette ?? settings.colorPalette ?? 'cosmic';
+        const keepExplicit = currentPalette === 'holo-neuronal' || currentPalette === 'sinapsis-bio';
+        const colorPalette: ColorPaletteMode = keepExplicit
+          ? currentPalette
+          : def.id === 'metallic'
+            ? 'metallic'
+            : def.id === 'obsidian'
+              ? 'oklch'
+              : 'cosmic';
+        this.engine?.updateTheme({ visualTheme: def.id, colorPalette });
+        this.queueSaveSettings({ visualTheme: def.id, colorPalette });
+      });
+    }
+    const paletteGrid = blkTheme.createDiv({ cls: 'c3d-seg-4 c3d-mt-sm' });
+    const paletteButtons = new Map<ColorPaletteMode, HTMLButtonElement>();
+    const paletteDefs: Array<{ id: ColorPaletteMode; label: string }> = [
+      { id: 'cosmic', label: 'Cósmica' },
+      { id: 'oklch', label: 'OKLCH' },
+      { id: 'holo-neuronal', label: 'Holo Neuronal' },
+      { id: 'sinapsis-bio', label: 'Sinapsis Bio' },
+    ];
+    const activePalette = settings.colorPalette ?? 'cosmic';
+    for (const def of paletteDefs) {
+      const btn = paletteGrid.createEl('button', {
+        cls: 'c3d-seg-btn' + (activePalette === def.id ? ' is-active' : ''),
+        text: def.label,
+      });
+      paletteButtons.set(def.id, btn);
+      this.registerDomEvent(btn, 'click', () => {
+        paletteButtons.forEach((b, id) => b.toggleClass('is-active', id === def.id));
+        this.engine?.updateTheme({ colorPalette: def.id });
+        this.queueSaveSettings({ colorPalette: def.id });
       });
     }
     const galaxyBtn = blkTheme.createEl('button', {
@@ -1620,21 +1657,41 @@ export class ConnectomeGraphView extends ItemView {
 
     const blkFibers = paneRed.createDiv({ cls: 'c3d-section' });
     blkFibers.createDiv({ cls: 'c3d-sec-title', text: 'Fibras HEB, Niebla y Presupuesto' });
-    addSlider(blkFibers, 'Curvatura HEB', 0.0, 1.2, 0.01, settings.edgeCurvature, (v) => v.toFixed(2), (edgeCurvature) => {
+    addSlider(blkFibers, 'Curvatura HEB', 0.0, 2.6, 0.01, settings.edgeCurvature, (v) => v.toFixed(2), (edgeCurvature) => {
       this.engine?.updateTheme({ edgeCurvature });
       this.queueSaveSettings({ edgeCurvature });
     });
-    addSlider(blkFibers, 'Tractografía (bundling)', 0.0, 1.0, 0.01, settings.edgeBundling ?? 0.68, (v) => v.toFixed(2), (edgeBundling) => {
+    addSlider(blkFibers, 'Tractografía (bundling)', 0.0, 1.6, 0.01, settings.edgeBundling ?? 0.90, (v) => v.toFixed(2), (edgeBundling) => {
       this.engine?.updateTheme({ edgeBundling });
       this.queueSaveSettings({ edgeBundling });
     });
-    addSlider(blkFibers, 'Órbitas de hojas', 0.0, 1.0, 0.01, settings.leafOrbit ?? 0.80, (v) => v.toFixed(2), (leafOrbit) => {
+    addSlider(blkFibers, 'Órbitas de hojas', 0.0, 1.0, 0.01, settings.leafOrbit ?? 0.00, (v) => v.toFixed(2), (leafOrbit) => {
       this.engine?.updateTheme({ leafOrbit });
       this.queueSaveSettings({ leafOrbit });
     });
-    addSlider(blkFibers, 'Aligerado Macro', 0.0, 1.0, 0.01, settings.edgeThinning ?? 0.70, (v) => v.toFixed(2), (edgeThinning) => {
+    addSlider(blkFibers, 'Aligerado Macro', 0.0, 1.0, 0.01, settings.edgeThinning ?? 1.00, (v) => v.toFixed(2), (edgeThinning) => {
       this.engine?.updateTheme({ edgeThinning });
       this.queueSaveSettings({ edgeThinning });
+    });
+    addSlider(blkFibers, 'Jerarquía de hubs', 0.0, 1.0, 0.01, settings.hubHierarchy ?? 0.60, (v) => v.toFixed(2), (hubHierarchy) => {
+      this.engine?.updateTheme({ hubHierarchy });
+      this.queueSaveSettings({ hubHierarchy });
+    });
+    addSlider(blkFibers, 'Pulsos sinápticos', 0.0, 1.0, 0.01, settings.synapticPulse ?? 0.45, (v) => v.toFixed(2), (synapticPulse) => {
+      this.engine?.updateTheme({ synapticPulse });
+      this.queueSaveSettings({ synapticPulse });
+    });
+    addSlider(blkFibers, 'Anillos holográficos', 0.0, 1.0, 0.01, settings.holoRings ?? 0.50, (v) => v.toFixed(2), (holoRings) => {
+      this.engine?.updateTheme({ holoRings });
+      this.queueSaveSettings({ holoRings });
+    });
+    addSlider(blkFibers, 'Profundidad atmosférica', 0.0, 1.0, 0.01, settings.depthAttenuation ?? 0.45, (v) => v.toFixed(2), (depthAttenuation) => {
+      this.engine?.updateTheme({ depthAttenuation });
+      this.queueSaveSettings({ depthAttenuation });
+    });
+    addSlider(blkFibers, 'Bloom selectivo', 0.0, 1.0, 0.01, settings.bloom ?? 0.40, (v) => v.toFixed(2), (bloom) => {
+      this.engine?.updateTheme({ bloom });
+      this.queueSaveSettings({ bloom });
     });
     addSlider(blkFibers, 'Niebla de profundidad 3D', 0.0, 0.9, 0.01, settings.fogDensity, (v) => v.toFixed(2), (fogDensity) => {
       this.engine?.updateTheme({ fogDensity });

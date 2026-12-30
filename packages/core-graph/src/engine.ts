@@ -14,6 +14,7 @@ import { pickNodeAtScreen } from './interaction/picking';
 import { SemanticLabelOverlay } from './renderer/labels2d';
 import { WebGL2RendererBackend } from './renderer/webgl2-backend';
 import { applyGalaxiaEstelarLayout, getDisplayPositions } from './visual/galaxy';
+import { resolveEffectivePaletteMode, resolveHoloBackground } from './visual/palettes';
 import {
   DEFAULT_CAMERA_STATE,
   DEFAULT_FILTER_STATE,
@@ -140,7 +141,7 @@ export class ConnectomeEngine {
       this.ownsCanvas = true;
     }
 
-    this.canvas.style.backgroundColor = this.theme.backgroundColorHex;
+    this.applyCanvasBackground();
     this.canvas.style.touchAction = 'none';
 
     if (options.labelCanvas) {
@@ -284,8 +285,8 @@ export class ConnectomeEngine {
     this.renderer?.uploadDataset(dataset);
     this.simulation?.load(dataset);
     this.simulation?.setLayoutVisuals?.({
-      leafOrbit: this.theme.leafOrbit ?? 0.80,
-      edgeBundling: this.theme.edgeBundling ?? 0.68,
+      leafOrbit: this.theme.leafOrbit ?? DEFAULT_THEME_CONFIG.leafOrbit ?? 0.00,
+      edgeBundling: this.theme.edgeBundling ?? DEFAULT_THEME_CONFIG.edgeBundling ?? 0.90,
     });
 
     // Arranque en frío: encuadrar todo el grafo respetando los márgenes del HUD.
@@ -497,7 +498,7 @@ export class ConnectomeEngine {
   public updateTheme(patch: Partial<GraphThemeConfig>): void {
     this.assertNotDisposed();
     this.theme = { ...this.theme, ...patch };
-    this.canvas.style.backgroundColor = this.theme.backgroundColorHex;
+    this.applyCanvasBackground();
     if (patch.baseDpr !== undefined) {
       this.resize();
     }
@@ -507,10 +508,15 @@ export class ConnectomeEngine {
     }
     if (patch.leafOrbit !== undefined || patch.edgeBundling !== undefined) {
       const layoutPatch: { leafOrbit?: number; edgeBundling?: number } = {};
-      if (patch.leafOrbit !== undefined) layoutPatch.leafOrbit = this.theme.leafOrbit ?? 0.80;
-      if (patch.edgeBundling !== undefined) layoutPatch.edgeBundling = this.theme.edgeBundling ?? 0.68;
+      if (patch.leafOrbit !== undefined) layoutPatch.leafOrbit = this.theme.leafOrbit ?? DEFAULT_THEME_CONFIG.leafOrbit ?? 0.00;
+      if (patch.edgeBundling !== undefined) layoutPatch.edgeBundling = this.theme.edgeBundling ?? DEFAULT_THEME_CONFIG.edgeBundling ?? 0.90;
       this.simulation?.setLayoutVisuals?.(layoutPatch);
     }
+  }
+
+  private applyCanvasBackground(): void {
+    const palette = resolveEffectivePaletteMode(this.theme);
+    this.canvas.style.backgroundColor = resolveHoloBackground(palette, this.theme.backgroundColorHex);
   }
 
   private rebuildVisualOverlay(): void {
@@ -577,8 +583,8 @@ export class ConnectomeEngine {
     if (this.dataset) {
       this.simulation.load(this.dataset);
       this.simulation.setLayoutVisuals?.({
-        leafOrbit: this.theme.leafOrbit ?? 0.80,
-        edgeBundling: this.theme.edgeBundling ?? 0.68,
+        leafOrbit: this.theme.leafOrbit ?? DEFAULT_THEME_CONFIG.leafOrbit ?? 0.00,
+        edgeBundling: this.theme.edgeBundling ?? DEFAULT_THEME_CONFIG.edgeBundling ?? 0.90,
       });
     }
   }

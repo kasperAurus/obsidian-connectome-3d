@@ -62,6 +62,118 @@ export interface StepPhysicsResult {
  * 5. Enjambre exterior estrictamente asimétrico para Conceptos Futuros `[[?]]`
  * 6. Parada estricta a 0% CPU al alcanzar `settled`
  */
+const MAX_ORBITAL_ZONES = 16;
+const GOLDEN_ANGLE_ORBIT = Math.PI * (3 - Math.sqrt(5));
+const zoneDirX = new Float32Array(MAX_ORBITAL_ZONES);
+const zoneDirY = new Float32Array(MAX_ORBITAL_ZONES);
+const zoneDirZ = new Float32Array(MAX_ORBITAL_ZONES);
+const zonePushX = new Float32Array(MAX_ORBITAL_ZONES);
+const zonePushY = new Float32Array(MAX_ORBITAL_ZONES);
+const zonePushZ = new Float32Array(MAX_ORBITAL_ZONES);
+const zoneTargetX = new Float32Array(MAX_ORBITAL_ZONES);
+const zoneTargetY = new Float32Array(MAX_ORBITAL_ZONES);
+const zoneTargetZ = new Float32Array(MAX_ORBITAL_ZONES);
+
+/**
+ * Calcula metas orbitales 3D separadas en cáscara esférica para cada comunidad L1
+ * cuando `kTax > 0`, evitando el colapso de zonas entre sí y potenciando una zonificación
+ * orbital marcada al subir `k_tax` hasta 0.120. Zero-GC sobre buffers de módulo.
+ */
+export function computeOrbitalZoneTargets(
+  countL1: number,
+  centroidsL1: Float32Array,
+  vaultCenter: Vec3Tuple,
+  kTax: number,
+  outX: Float32Array = zoneTargetX,
+  outY: Float32Array = zoneTargetY,
+  outZ: Float32Array = zoneTargetZ,
+): void {
+  const K = Math.min(MAX_ORBITAL_ZONES - 1, Math.max(0, countL1));
+  if (K === 0) return;
+
+  const [vcX, vcY, vcZ] = vaultCenter;
+  let rSum = 0;
+  let active = 0;
+
+  for (let c = 0; c < K; c++) {
+    const c3 = c * 3;
+    const dx = (centroidsL1[c3] ?? vcX) - vcX;
+    const dy = (centroidsL1[c3 + 1] ?? vcY) - vcY;
+    const dz = (centroidsL1[c3 + 2] ?? vcZ) - vcZ;
+    const len = Math.hypot(dx, dy, dz);
+    if (len > 1e-3) {
+      zoneDirX[c] = dx / len;
+      zoneDirY[c] = dy / len;
+      zoneDirZ[c] = dz / len;
+      rSum += len;
+      active++;
+    } else {
+      // Dirección Fibonacci determinista si un centroide nace colapsado en el núcleo
+      const y = 1 - (2 * (c + 0.5)) / Math.max(1, K);
+      const rad = Math.sqrt(Math.max(0, 1 - y * y));
+      const th = c * GOLDEN_ANGLE_ORBIT;
+      zoneDirX[c] = Math.cos(th) * rad;
+      zoneDirY[c] = y;
+      zoneDirZ[c] = Math.sin(th) * rad;
+    }
+  }
+
+  // Separación angular inter-zona sobre la esfera unitaria (O(K^2), K <= 15)
+  const sepWeight = Math.min(1.0, kTax / 0.06) * 0.42;
+  if (K > 1 && sepWeight > 1e-5) {
+    zonePushX.fill(0, 0, K);
+    zonePushY.fill(0, 0, K);
+    zonePushZ.fill(0, 0, K);
+    for (let a = 0; a < K; a++) {
+      const ax = zoneDirX[a]!;
+      const ay = zoneDirY[a]!;
+      const az = zoneDirZ[a]!;
+      for (let b = a + 1; b < K; b++) {
+        const dx = ax - zoneDirX[b]!;
+        const dy = ay - zoneDirY[b]!;
+        const dz = az - zoneDirZ[b]!;
+        const d2 = dx * dx + dy * dy + dz * dz + 0.08;
+        const inv = sepWeight / d2;
+        zonePushX[a] = zonePushX[a]! + dx * inv;
+        zonePushY[a] = zonePushY[a]! + dy * inv;
+        zonePushZ[a] = zonePushZ[a]! + dz * inv;
+        zonePushX[b] = zonePushX[b]! - dx * inv;
+        zonePushY[b] = zonePushY[b]! - dy * inv;
+        zonePushZ[b] = zonePushZ[b]! - dz * inv;
+      }
+    }
+    for (let c = 0; c < K; c++) {
+      const nx = zoneDirX[c]! + zonePushX[c]!;
+      const ny = zoneDirY[c]! + zonePushY[c]!;
+      const nz = zoneDirZ[c]! + zonePushZ[c]!;
+      const nLen = Math.hypot(nx, ny, nz);
+      if (nLen > 1e-6) {
+        zoneDirX[c] = nx / nLen;
+        zoneDirY[c] = ny / nLen;
+        zoneDirZ[c] = nz / nLen;
+      }
+    }
+  }
+
+  const meanCentR = Math.max(30, active > 0 ? rSum / active : 48);
+  const kNorm = Math.min(1.0, kTax / 0.12);
+  const targetShellR = meanCentR * (1.0 + 0.65 * kNorm);
+  const orbitalBlend = 0.14 + 0.56 * kNorm;
+
+  for (let c = 0; c < K; c++) {
+    const c3 = c * 3;
+    const cx = centroidsL1[c3] ?? vcX;
+    const cy = centroidsL1[c3 + 1] ?? vcY;
+    const cz = centroidsL1[c3 + 2] ?? vcZ;
+    const sx = vcX + zoneDirX[c]! * targetShellR;
+    const sy = vcY + zoneDirY[c]! * targetShellR;
+    const sz = vcZ + zoneDirZ[c]! * targetShellR;
+    outX[c] = cx + (sx - cx) * orbitalBlend;
+    outY[c] = cy + (sy - cy) * orbitalBlend;
+    outZ[c] = cz + (sz - cz) * orbitalBlend;
+  }
+}
+
 export function stepLinLogPhysics(st: LinLogSimulationState): StepPhysicsResult {
   const {
     nodeCount,
@@ -161,6 +273,10 @@ export function stepLinLogPhysics(st: LinLogSimulationState): StepPhysicsResult 
     st.vaultCenter,
   );
 
+  if (kTax > 0 && st.countL1 > 0) {
+    computeOrbitalZoneTargets(st.countL1, centroidsL1, st.vaultCenter, kTax);
+  }
+
   let totalSwing = 0;
   let totalTraction = 0;
 
@@ -181,11 +297,23 @@ export function stepLinLogPhysics(st: LinLogSimulationState): StepPhysicsResult 
 
     if (kTax > 0) {
       const c = clusterL1[i]!;
-      const c3 = c * 3;
-      if (c3 + 2 < centroidsL1.length) {
-        forces[i3] = forces[i3]! + (centroidsL1[c3]! - px) * kTax;
-        forces[i3 + 1] = forces[i3 + 1]! + (centroidsL1[c3 + 1]! - py) * kTax;
-        forces[i3 + 2] = forces[i3 + 2]! + (centroidsL1[c3 + 2]! - pz) * kTax;
+      if (c < st.countL1 && c < MAX_ORBITAL_ZONES - 1) {
+        // Atracción escalada por masa: hubs anclan sectores orbitales diferenciados alrededor del núcleo
+        const massFactor = 0.75 + 0.45 * Math.min(3.0, Math.log1p(mi));
+        const pull = kTax * massFactor;
+        let tfx = (zoneTargetX[c]! - px) * pull;
+        let tfy = (zoneTargetY[c]! - py) * pull;
+        let tfz = (zoneTargetZ[c]! - pz) * pull;
+        const tfMag = Math.hypot(tfx, tfy, tfz);
+        if (tfMag > 18.0) {
+          const sc = 18.0 / tfMag;
+          tfx *= sc;
+          tfy *= sc;
+          tfz *= sc;
+        }
+        forces[i3] = forces[i3]! + tfx;
+        forces[i3 + 1] = forces[i3 + 1]! + tfy;
+        forces[i3 + 2] = forces[i3 + 2]! + tfz;
       }
     }
 

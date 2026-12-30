@@ -2,6 +2,7 @@ import './styles.css';
 import {
   BarnesHutWorkerDriver,
   ConnectomeEngine,
+  DEFAULT_SIM_SEED,
   NodeFlag,
   createValueCoalescer,
   getNodeConnections,
@@ -16,6 +17,7 @@ import {
   type SimulationState,
   type SphereStyle,
   type ValueCoalescerOptions,
+  type ColorPaletteMode,
   type VisualThemeId,
 } from '@core-graph';
 import {
@@ -23,6 +25,13 @@ import {
   injectIncrementalNotes,
 } from './corpus';
 import { fetchPrivateIndice, parseSandboxGraphJson } from './private-indice';
+import {
+  clearSandboxPrefs,
+  getDefaultSandboxPrefs,
+  loadSandboxPrefs,
+  saveSandboxPrefs,
+  type SandboxPrefs,
+} from './prefs';
 
 const SPHERE_STYLES: ReadonlyArray<{
   id: SphereStyle;
@@ -57,8 +66,9 @@ class SandboxApp {
   private readonly engine: ConnectomeEngine;
   private readonly driver: BarnesHutWorkerDriver;
   private dataset: GraphDataset | null = null;
+  private prefs: SandboxPrefs;
 
-  private seed = 202650;
+  private seed = DEFAULT_SIM_SEED;
   private currentScale = 5000;
   private selectedIndex: number | null = null;
   private pathStartIdx: number | null = null;
@@ -67,10 +77,42 @@ class SandboxApp {
 
   constructor() {
     const viewport = byId<HTMLDivElement>('viewport');
+    this.prefs = loadSandboxPrefs();
 
     this.engine = new ConnectomeEngine({
       container: viewport,
       preferredBackend: 'webgl2',
+      theme: {
+        visualTheme: this.prefs.visualTheme,
+        colorPalette: this.prefs.colorPalette,
+        sphereStyle: this.prefs.sphereStyle,
+        useAdditiveBlending: this.prefs.useAdditiveBlending,
+        galaxiaEstelar: this.prefs.galaxiaEstelar,
+        nodeSizeScale: this.prefs.nodeSizeScale,
+        hubScale: this.prefs.hubScale,
+        restBrightness: this.prefs.restBrightness,
+        colorSaturation: this.prefs.colorSaturation,
+        opacity: this.prefs.opacity,
+        edgeCurvature: this.prefs.edgeCurvature,
+        edgeBundling: this.prefs.edgeBundling,
+        leafOrbit: this.prefs.leafOrbit,
+        edgeThinning: this.prefs.edgeThinning,
+        hubHierarchy: this.prefs.hubHierarchy,
+        synapticPulse: this.prefs.synapticPulse,
+        holoRings: this.prefs.holoRings,
+        depthAttenuation: this.prefs.depthAttenuation,
+        bloom: this.prefs.bloom,
+        edgeWidth: this.prefs.edgeWidth,
+        fogDensity: this.prefs.fogDensity,
+        breathingAmplitude: this.prefs.breathing ? 0.24 : 0,
+        lodDebug: this.prefs.lodDebug,
+      },
+      filters: {
+        edgeBudget: this.prefs.edgeBudget,
+        minEdgeWeight: this.prefs.minEdgeWeight,
+        showLabels: this.prefs.showLabels,
+        showSynapticPulses: this.prefs.showSynapticPulses,
+      },
       callbacks: {
         onMetrics: (m) => {
           const fpsEl = byId<HTMLElement>('stat-fps');
@@ -91,6 +133,16 @@ class SandboxApp {
     });
 
     this.driver = new BarnesHutWorkerDriver({
+      config: {
+        ka: this.prefs.ka,
+        kr: this.prefs.kr,
+        gamma1: this.prefs.gamma1,
+        thetaCold: this.prefs.thetaCold,
+        ktax: this.prefs.ktax,
+      },
+      seed: this.seed,
+      leafOrbit: this.prefs.leafOrbit,
+      edgeBundling: this.prefs.edgeBundling,
       createWorker: () =>
         new Worker(
           new URL('../../../packages/core-graph/src/simulation/simulation.worker.ts', import.meta.url),
@@ -130,6 +182,7 @@ class SandboxApp {
     }
 
     this.bindUI();
+    this.syncControlsFromPrefs();
     this.bindDragAndDrop();
     // Índice privado local (gitignored): si existe `/private-indice.json`, o si se pide
     // `?source=private`, se simula con esos datos; si no, corpus sintético público.
@@ -458,10 +511,17 @@ class SandboxApp {
   }
 
   private setSphereStyle(id: SphereStyle, announce = false): void {
+    const nextTheme =
+      id === 5
+        ? 'blackhole'
+        : this.engine.getThemeConfig().visualTheme === 'blackhole'
+          ? 'cosmic'
+          : (this.engine.getThemeConfig().visualTheme ?? 'cosmic');
     this.engine.updateTheme({
       sphereStyle: id,
-      visualTheme: id === 5 ? 'blackhole' : this.engine.getThemeConfig().visualTheme === 'blackhole' ? 'cosmic' : this.engine.getThemeConfig().visualTheme,
+      visualTheme: nextTheme,
     });
+    this.persistPrefsPatch({ sphereStyle: id, visualTheme: nextTheme });
     const info = SPHERE_STYLES.find((s) => s.id === id) ?? SPHERE_STYLES[1]!;
     byId<HTMLElement>('quick-sphere-label').textContent = info.short;
     const dot = byId<HTMLElement>('quick-sphere-dot');
@@ -471,6 +531,115 @@ class SandboxApp {
       b.classList.toggle('active', Number(b.dataset.sphere) === id);
     });
     if (announce) this.showToast(`Esfera: ${info.name}`);
+  }
+
+  private persistPrefsPatch(patch: Partial<SandboxPrefs>): void {
+    this.prefs = { ...this.prefs, ...patch };
+    saveSandboxPrefs(this.prefs);
+  }
+
+  private syncControlsFromPrefs(): void {
+    const p = this.prefs;
+    const setSlider = (id: string, valId: string, value: number, text: string): void => {
+      byId<HTMLInputElement>(id).value = String(value);
+      byId<HTMLElement>(valId).textContent = text;
+    };
+
+    setSlider('ctrl-ka', 'val-ka', p.ka, p.ka.toFixed(2));
+    setSlider('ctrl-kr', 'val-kr', p.kr, p.kr.toFixed(1));
+    setSlider('ctrl-gamma1', 'val-gamma1', p.gamma1, p.gamma1.toFixed(2));
+    setSlider('ctrl-theta', 'val-theta', p.thetaCold, p.thetaCold.toFixed(2));
+    setSlider('ctrl-ktax', 'val-ktax', p.ktax, p.ktax.toFixed(3));
+
+    setSlider('ctrl-node-scale', 'val-node-scale', p.nodeSizeScale, `${p.nodeSizeScale.toFixed(2)}×`);
+    setSlider('ctrl-hub-scale', 'val-hub-scale', p.hubScale, `${p.hubScale.toFixed(2)}×`);
+    setSlider('ctrl-brightness', 'val-brightness', p.restBrightness, p.restBrightness.toFixed(2));
+    setSlider('ctrl-saturation', 'val-saturation', p.colorSaturation, `${p.colorSaturation.toFixed(2)}×`);
+    setSlider('ctrl-opacity', 'val-opacity', p.opacity, p.opacity.toFixed(2));
+    setSlider('ctrl-curv', 'val-curv', p.edgeCurvature, p.edgeCurvature.toFixed(2));
+    setSlider('ctrl-bundling', 'val-bundling', p.edgeBundling, p.edgeBundling.toFixed(2));
+    setSlider('ctrl-leaf-orbit', 'val-leaf-orbit', p.leafOrbit, p.leafOrbit.toFixed(2));
+    setSlider('ctrl-thinning', 'val-thinning', p.edgeThinning, p.edgeThinning.toFixed(2));
+    setSlider('ctrl-hub-hierarchy', 'val-hub-hierarchy', p.hubHierarchy, p.hubHierarchy.toFixed(2));
+    setSlider('ctrl-synaptic-pulse', 'val-synaptic-pulse', p.synapticPulse, p.synapticPulse.toFixed(2));
+    setSlider('ctrl-holo-rings', 'val-holo-rings', p.holoRings, p.holoRings.toFixed(2));
+    setSlider('ctrl-depth-atten', 'val-depth-atten', p.depthAttenuation, p.depthAttenuation.toFixed(2));
+    setSlider('ctrl-bloom', 'val-bloom', p.bloom, p.bloom.toFixed(2));
+    setSlider('ctrl-edge-width', 'val-edge-width', p.edgeWidth, `${p.edgeWidth.toFixed(2)}×`);
+    setSlider('ctrl-fog', 'val-fog', p.fogDensity, p.fogDensity.toFixed(2));
+    const budgetPct = Math.round(p.edgeBudget * 100);
+    setSlider('ctrl-budget', 'val-budget', budgetPct, `${budgetPct}%`);
+    setSlider('ctrl-min-weight', 'val-min-weight', p.minEdgeWeight, p.minEdgeWeight.toFixed(2));
+
+    document.querySelectorAll<HTMLButtonElement>('[data-theme]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.theme === p.visualTheme);
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-palette]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.palette === p.colorPalette);
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-blend]').forEach((b) => {
+      b.classList.toggle('active', (b.dataset.blend === 'additive') === p.useAdditiveBlending);
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-sphere]').forEach((b) => {
+      b.classList.toggle('active', Number(b.dataset.sphere) === p.sphereStyle);
+    });
+    const sphereInfo = SPHERE_STYLES.find((s) => s.id === p.sphereStyle) ?? SPHERE_STYLES[1]!;
+    byId<HTMLElement>('quick-sphere-label').textContent = sphereInfo.short;
+    const dot = byId<HTMLElement>('quick-sphere-dot');
+    dot.style.background = sphereInfo.iconBg;
+    dot.style.border = sphereInfo.id === 3 ? '1.5px solid #38bdf8' : 'none';
+
+    byId<HTMLButtonElement>('tgl-galaxy').classList.toggle('active', p.galaxiaEstelar);
+    byId<HTMLButtonElement>('tgl-labels').classList.toggle('active', p.showLabels);
+    byId<HTMLButtonElement>('tgl-lod').classList.toggle('active', p.lodDebug);
+    byId<HTMLButtonElement>('tgl-breath').classList.toggle('active', p.breathing);
+    byId<HTMLButtonElement>('tgl-pulses').classList.toggle('active', p.showSynapticPulses);
+  }
+
+  private restoreDefaults(): void {
+    clearSandboxPrefs();
+    const def = getDefaultSandboxPrefs();
+    this.prefs = def;
+    this.engine.updateTheme({
+      visualTheme: def.visualTheme,
+      colorPalette: def.colorPalette,
+      sphereStyle: def.sphereStyle,
+      useAdditiveBlending: def.useAdditiveBlending,
+      galaxiaEstelar: def.galaxiaEstelar,
+      nodeSizeScale: def.nodeSizeScale,
+      hubScale: def.hubScale,
+      restBrightness: def.restBrightness,
+      colorSaturation: def.colorSaturation,
+      opacity: def.opacity,
+      edgeCurvature: def.edgeCurvature,
+      edgeBundling: def.edgeBundling,
+      leafOrbit: def.leafOrbit,
+      edgeThinning: def.edgeThinning,
+      hubHierarchy: def.hubHierarchy,
+      synapticPulse: def.synapticPulse,
+      holoRings: def.holoRings,
+      depthAttenuation: def.depthAttenuation,
+      bloom: def.bloom,
+      edgeWidth: def.edgeWidth,
+      fogDensity: def.fogDensity,
+      breathingAmplitude: def.breathing ? 0.24 : 0,
+      lodDebug: def.lodDebug,
+    });
+    this.engine.updateFilters({
+      edgeBudget: def.edgeBudget,
+      minEdgeWeight: def.minEdgeWeight,
+      showLabels: def.showLabels,
+      showSynapticPulses: def.showSynapticPulses,
+    });
+    this.driver.updateConfig({
+      ka: def.ka,
+      kr: def.kr,
+      gamma1: def.gamma1,
+      thetaCold: def.thetaCold,
+      ktax: def.ktax,
+    });
+    this.syncControlsFromPrefs();
+    this.showToast('Defaults restaurados');
   }
 
   private triggerIncrementalInjection(): void {
@@ -699,7 +868,7 @@ class SandboxApp {
       });
     });
 
-    byId<HTMLButtonElement>('btn-chaos').addEventListener('click', () => this.driver.resetToChaos());
+    byId<HTMLButtonElement>('btn-chaos').addEventListener('click', () => this.driver.resetToChaos(this.seed));
     byId<HTMLButtonElement>('btn-inject').addEventListener('click', () => this.triggerIncrementalInjection());
     byId<HTMLButtonElement>('btn-relax').addEventListener('click', () => this.driver.reheat(0.55));
     byId<HTMLButtonElement>('btn-audit').addEventListener('click', () => this.driver.runAudit());
@@ -727,11 +896,11 @@ class SandboxApp {
       });
     };
 
-    bindSimSlider('ctrl-ka', 'val-ka', (ka) => this.driver.updateConfig({ ka }), (v) => v.toFixed(2), { minIntervalMs: 32 });
-    bindSimSlider('ctrl-kr', 'val-kr', (kr) => this.driver.updateConfig({ kr }), (v) => v.toFixed(1), { minIntervalMs: 32 });
-    bindSimSlider('ctrl-gamma1', 'val-gamma1', (gamma1) => this.driver.updateConfig({ gamma1 }), (v) => v.toFixed(2), { debounceMs: 180 });
-    bindSimSlider('ctrl-theta', 'val-theta', (thetaCold) => this.driver.updateConfig({ thetaCold }), (v) => v.toFixed(2), { minIntervalMs: 32 });
-    bindSimSlider('ctrl-ktax', 'val-ktax', (ktax) => this.driver.updateConfig({ ktax }), (v) => v.toFixed(3), { minIntervalMs: 32 });
+    bindSimSlider('ctrl-ka', 'val-ka', (ka) => { this.driver.updateConfig({ ka }); this.persistPrefsPatch({ ka }); }, (v) => v.toFixed(2), { minIntervalMs: 32 });
+    bindSimSlider('ctrl-kr', 'val-kr', (kr) => { this.driver.updateConfig({ kr }); this.persistPrefsPatch({ kr }); }, (v) => v.toFixed(1), { minIntervalMs: 32 });
+    bindSimSlider('ctrl-gamma1', 'val-gamma1', (gamma1) => { this.driver.updateConfig({ gamma1 }); this.persistPrefsPatch({ gamma1 }); }, (v) => v.toFixed(2), { debounceMs: 180 });
+    bindSimSlider('ctrl-theta', 'val-theta', (thetaCold) => { this.driver.updateConfig({ thetaCold }); this.persistPrefsPatch({ thetaCold }); }, (v) => v.toFixed(2), { minIntervalMs: 32 });
+    bindSimSlider('ctrl-ktax', 'val-ktax', (ktax) => { this.driver.updateConfig({ ktax }); this.persistPrefsPatch({ ktax }); }, (v) => v.toFixed(3), { minIntervalMs: 32 });
 
     // Esferas & Red
     document.querySelectorAll<HTMLButtonElement>('[data-sphere]').forEach((b) => {
@@ -742,18 +911,43 @@ class SandboxApp {
         document.querySelectorAll<HTMLButtonElement>('[data-theme]').forEach((x) => x.classList.remove('active'));
         b.classList.add('active');
         const visualTheme = (b.dataset.theme ?? 'obsidian') as VisualThemeId;
+        const currentPalette = this.engine.getThemeConfig().colorPalette ?? 'cosmic';
+        const keepExplicit = currentPalette === 'holo-neuronal' || currentPalette === 'sinapsis-bio';
+        const colorPalette: ColorPaletteMode = keepExplicit
+          ? currentPalette
+          : visualTheme === 'metallic'
+            ? 'metallic'
+            : visualTheme === 'obsidian'
+              ? 'oklch'
+              : 'cosmic';
+        const sphereStyle = (visualTheme === 'blackhole' ? 5 : (this.engine.getThemeConfig().sphereStyle === 5 ? 1 : (this.engine.getThemeConfig().sphereStyle ?? 1))) as SphereStyle;
         this.engine.updateTheme({
           visualTheme,
-          colorPalette: visualTheme === 'metallic' ? 'metallic' : visualTheme === 'obsidian' ? 'oklch' : 'cosmic',
-          sphereStyle: visualTheme === 'blackhole' ? 5 : (this.engine.getThemeConfig().sphereStyle === 5 ? 1 : this.engine.getThemeConfig().sphereStyle),
+          colorPalette,
+          sphereStyle,
+        });
+        this.persistPrefsPatch({ visualTheme, colorPalette, sphereStyle });
+        document.querySelectorAll<HTMLButtonElement>('[data-palette]').forEach((x) => {
+          x.classList.toggle('active', x.dataset.palette === colorPalette);
         });
         if (visualTheme === 'blackhole') this.setSphereStyle(5);
         this.showToast(`Tema: ${b.textContent ?? visualTheme}`);
       });
     });
+    document.querySelectorAll<HTMLButtonElement>('[data-palette]').forEach((b) => {
+      b.addEventListener('click', () => {
+        document.querySelectorAll<HTMLButtonElement>('[data-palette]').forEach((x) => x.classList.remove('active'));
+        b.classList.add('active');
+        const colorPalette = (b.dataset.palette ?? 'cosmic') as ColorPaletteMode;
+        this.engine.updateTheme({ colorPalette });
+        this.persistPrefsPatch({ colorPalette });
+        this.showToast(`Paleta: ${b.textContent ?? colorPalette}`);
+      });
+    });
     byId<HTMLButtonElement>('tgl-galaxy').addEventListener('click', (e) => {
       const next = !this.engine.getThemeConfig().galaxiaEstelar;
       this.engine.updateTheme({ galaxiaEstelar: next });
+      this.persistPrefsPatch({ galaxiaEstelar: next });
       (e.currentTarget as HTMLButtonElement).classList.toggle('active', next);
       this.showToast(next ? 'Galaxia Estelar activa' : 'Layout físico restaurado');
     });
@@ -762,44 +956,57 @@ class SandboxApp {
       b.addEventListener('click', () => {
         document.querySelectorAll<HTMLButtonElement>('[data-blend]').forEach((x) => x.classList.remove('active'));
         b.classList.add('active');
-        this.engine.updateTheme({ useAdditiveBlending: b.dataset.blend === 'additive' });
+        const useAdditiveBlending = b.dataset.blend === 'additive';
+        this.engine.updateTheme({ useAdditiveBlending });
+        this.persistPrefsPatch({ useAdditiveBlending });
       });
     });
 
-    bindSimSlider('ctrl-node-scale', 'val-node-scale', (nodeSizeScale) => this.engine.updateTheme({ nodeSizeScale }), (v) => `${v.toFixed(2)}×`);
-    bindSimSlider('ctrl-hub-scale', 'val-hub-scale', (hubScale) => this.engine.updateTheme({ hubScale }), (v) => `${v.toFixed(2)}×`);
-    bindSimSlider('ctrl-brightness', 'val-brightness', (restBrightness) => this.engine.updateTheme({ restBrightness }), (v) => v.toFixed(2));
-    bindSimSlider('ctrl-saturation', 'val-saturation', (colorSaturation) => this.engine.updateTheme({ colorSaturation }), (v) => `${v.toFixed(2)}×`);
-    bindSimSlider('ctrl-opacity', 'val-opacity', (opacity) => this.engine.updateTheme({ opacity }), (v) => v.toFixed(2));
-    bindSimSlider('ctrl-curv', 'val-curv', (edgeCurvature) => this.engine.updateTheme({ edgeCurvature }), (v) => v.toFixed(2));
-    bindSimSlider('ctrl-bundling', 'val-bundling', (edgeBundling) => this.engine.updateTheme({ edgeBundling }), (v) => v.toFixed(2));
-    bindSimSlider('ctrl-leaf-orbit', 'val-leaf-orbit', (leafOrbit) => this.engine.updateTheme({ leafOrbit }), (v) => v.toFixed(2));
-    bindSimSlider('ctrl-thinning', 'val-thinning', (edgeThinning) => this.engine.updateTheme({ edgeThinning }), (v) => v.toFixed(2));
-    bindSimSlider('ctrl-edge-width', 'val-edge-width', (edgeWidth) => this.engine.updateTheme({ edgeWidth }), (v) => `${v.toFixed(2)}×`);
-    bindSimSlider('ctrl-fog', 'val-fog', (fogDensity) => this.engine.updateTheme({ fogDensity }), (v) => v.toFixed(2));
-    bindSimSlider('ctrl-budget', 'val-budget', (pct) => this.engine.updateFilters({ edgeBudget: pct / 100 }), (v) => `${Math.round(v)}%`);
-    bindSimSlider('ctrl-min-weight', 'val-min-weight', (minEdgeWeight) => this.engine.updateFilters({ minEdgeWeight }), (v) => v.toFixed(2));
+    bindSimSlider('ctrl-node-scale', 'val-node-scale', (nodeSizeScale) => { this.engine.updateTheme({ nodeSizeScale }); this.persistPrefsPatch({ nodeSizeScale }); }, (v) => `${v.toFixed(2)}×`);
+    bindSimSlider('ctrl-hub-scale', 'val-hub-scale', (hubScale) => { this.engine.updateTheme({ hubScale }); this.persistPrefsPatch({ hubScale }); }, (v) => `${v.toFixed(2)}×`);
+    bindSimSlider('ctrl-brightness', 'val-brightness', (restBrightness) => { this.engine.updateTheme({ restBrightness }); this.persistPrefsPatch({ restBrightness }); }, (v) => v.toFixed(2));
+    bindSimSlider('ctrl-saturation', 'val-saturation', (colorSaturation) => { this.engine.updateTheme({ colorSaturation }); this.persistPrefsPatch({ colorSaturation }); }, (v) => `${v.toFixed(2)}×`);
+    bindSimSlider('ctrl-opacity', 'val-opacity', (opacity) => { this.engine.updateTheme({ opacity }); this.persistPrefsPatch({ opacity }); }, (v) => v.toFixed(2));
+    bindSimSlider('ctrl-curv', 'val-curv', (edgeCurvature) => { this.engine.updateTheme({ edgeCurvature }); this.persistPrefsPatch({ edgeCurvature }); }, (v) => v.toFixed(2));
+    bindSimSlider('ctrl-bundling', 'val-bundling', (edgeBundling) => { this.engine.updateTheme({ edgeBundling }); this.persistPrefsPatch({ edgeBundling }); }, (v) => v.toFixed(2));
+    bindSimSlider('ctrl-leaf-orbit', 'val-leaf-orbit', (leafOrbit) => { this.engine.updateTheme({ leafOrbit }); this.persistPrefsPatch({ leafOrbit }); }, (v) => v.toFixed(2));
+    bindSimSlider('ctrl-thinning', 'val-thinning', (edgeThinning) => { this.engine.updateTheme({ edgeThinning }); this.persistPrefsPatch({ edgeThinning }); }, (v) => v.toFixed(2));
+    bindSimSlider('ctrl-hub-hierarchy', 'val-hub-hierarchy', (hubHierarchy) => { this.engine.updateTheme({ hubHierarchy }); this.persistPrefsPatch({ hubHierarchy }); }, (v) => v.toFixed(2));
+    bindSimSlider('ctrl-synaptic-pulse', 'val-synaptic-pulse', (synapticPulse) => { this.engine.updateTheme({ synapticPulse }); this.persistPrefsPatch({ synapticPulse }); }, (v) => v.toFixed(2));
+    bindSimSlider('ctrl-holo-rings', 'val-holo-rings', (holoRings) => { this.engine.updateTheme({ holoRings }); this.persistPrefsPatch({ holoRings }); }, (v) => v.toFixed(2));
+    bindSimSlider('ctrl-depth-atten', 'val-depth-atten', (depthAttenuation) => { this.engine.updateTheme({ depthAttenuation }); this.persistPrefsPatch({ depthAttenuation }); }, (v) => v.toFixed(2));
+    bindSimSlider('ctrl-bloom', 'val-bloom', (bloom) => { this.engine.updateTheme({ bloom }); this.persistPrefsPatch({ bloom }); }, (v) => v.toFixed(2));
+    bindSimSlider('ctrl-edge-width', 'val-edge-width', (edgeWidth) => { this.engine.updateTheme({ edgeWidth }); this.persistPrefsPatch({ edgeWidth }); }, (v) => `${v.toFixed(2)}×`);
+    bindSimSlider('ctrl-fog', 'val-fog', (fogDensity) => { this.engine.updateTheme({ fogDensity }); this.persistPrefsPatch({ fogDensity }); }, (v) => v.toFixed(2));
+    bindSimSlider('ctrl-budget', 'val-budget', (pct) => { const edgeBudget = pct / 100; this.engine.updateFilters({ edgeBudget }); this.persistPrefsPatch({ edgeBudget }); }, (v) => `${Math.round(v)}%`);
+    bindSimSlider('ctrl-min-weight', 'val-min-weight', (minEdgeWeight) => { this.engine.updateFilters({ minEdgeWeight }); this.persistPrefsPatch({ minEdgeWeight }); }, (v) => v.toFixed(2));
 
     byId<HTMLButtonElement>('tgl-labels').addEventListener('click', (e) => {
       const next = !this.engine.getFilterState().showLabels;
       this.engine.updateFilters({ showLabels: next });
+      this.persistPrefsPatch({ showLabels: next });
       (e.currentTarget as HTMLButtonElement).classList.toggle('active', next);
     });
     byId<HTMLButtonElement>('tgl-lod').addEventListener('click', (e) => {
       const next = !this.engine.getThemeConfig().lodDebug;
       this.engine.updateTheme({ lodDebug: next });
+      this.persistPrefsPatch({ lodDebug: next });
       (e.currentTarget as HTMLButtonElement).classList.toggle('active', next);
     });
     byId<HTMLButtonElement>('tgl-breath').addEventListener('click', (e) => {
       const next = this.engine.getThemeConfig().breathingAmplitude <= 0;
       this.engine.updateTheme({ breathingAmplitude: next ? 0.24 : 0 });
+      this.persistPrefsPatch({ breathing: next });
       (e.currentTarget as HTMLButtonElement).classList.toggle('active', next);
     });
     byId<HTMLButtonElement>('tgl-pulses').addEventListener('click', (e) => {
       const next = !this.engine.getFilterState().showSynapticPulses;
       this.engine.updateFilters({ showSynapticPulses: next });
+      this.persistPrefsPatch({ showSynapticPulses: next });
       (e.currentTarget as HTMLButtonElement).classList.toggle('active', next);
     });
+
+    byId<HTMLButtonElement>('btn-restore-defaults').addEventListener('click', () => this.restoreDefaults());
 
     // Acciones de tarjeta de neurona
     byId<HTMLButtonElement>('nc-close').addEventListener('click', () => this.engine.selectNode(null, false));

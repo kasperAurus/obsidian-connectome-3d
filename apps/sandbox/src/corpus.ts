@@ -1,11 +1,13 @@
 import {
   AuxNodeFlag,
+  DEFAULT_SIM_SEED,
   DEFAULT_THEME_CONFIG,
   EdgeKindFlag,
   NodeFlag,
   allocateSimulationBuffers,
   buildCsrAndMasses,
   createDeterministicRng,
+  fillDeterministicSpherePositions,
   hexToRgbNormalized,
   sparsifyCompositeEdges,
   type FieldCluster,
@@ -44,7 +46,7 @@ const NOTE_PREFIXES = [
  * Genera un corpus sintético orgánico en nube caótica 3D inicial (sin hemisferios ni centroides impuestos)
  * con matriz de afinidad compuesta `W`, hubs tipo ley de potencias, periferia y conceptos futuros `[[?]]`.
  */
-export function generateOrganicCorpus(totalNodes: number, seed = 202650): GraphDataset {
+export function generateOrganicCorpus(totalNodes: number, seed = DEFAULT_SIM_SEED): GraphDataset {
   const rng = createDeterministicRng(seed);
   const futureCount = Math.max(24, Math.round(totalNodes * 0.06));
   const realCount = Math.max(10, totalNodes - futureCount);
@@ -251,6 +253,8 @@ export function generateOrganicCorpus(totalNodes: number, seed = 202650): GraphD
   const sparsified = sparsifyCompositeEdges(totalNodes, Array.from(pairMap.values()));
   const buffers = allocateSimulationBuffers(totalNodes, sparsified.length, 16);
 
+  // Re-inicializar posiciones exactamente con la misma esfera determinista que `CHAOS`
+  fillDeterministicSpherePositions(initialPos, nodeFlags, totalNodes, seed);
   buffers.nodePositions.set(initialPos);
   buffers.nodeFlags.set(nodeFlags);
   buffers.nodeAuxFlags.set(nodeAuxFlags);
@@ -736,7 +740,6 @@ export function parseJsonGraphDataset(rawText: string, fileName: string): GraphD
       ? parsed.links
       : [];
 
-  const rng = createDeterministicRng(202699);
   const N = parsed.nodes.length;
   const idToIndex = new Map<string, number>();
   const nodes: GraphNode[] = [];
@@ -745,6 +748,7 @@ export function parseJsonGraphDataset(rawText: string, fileName: string): GraphD
   const infoDensity = new Float32Array(N);
   const recency = new Float32Array(N);
   const positions = new Float32Array(N * 3);
+  const hasExplicitPos = new Uint8Array(N);
 
   for (let i = 0; i < N; i++) {
     const rn = parsed.nodes[i]!;
@@ -761,14 +765,7 @@ export function parseJsonGraphDataset(rawText: string, fileName: string): GraphD
       positions[i * 3] = rn.x;
       positions[i * 3 + 1] = rn.y;
       positions[i * 3 + 2] = rn.z;
-    } else {
-      const u = rng() * 2 - 1;
-      const th = rng() * Math.PI * 2;
-      const rp = Math.sqrt(Math.max(0, 1 - u * u));
-      const r = (isFut ? 165 : 110) * Math.cbrt(rng());
-      positions[i * 3] = Math.cos(th) * rp * r;
-      positions[i * 3 + 1] = u * r;
-      positions[i * 3 + 2] = Math.sin(th) * rp * r;
+      hasExplicitPos[i] = 1;
     }
 
     nodes.push({
@@ -785,6 +782,16 @@ export function parseJsonGraphDataset(rawText: string, fileName: string): GraphD
       ontologyClass: typeof (rn as { class?: string }).class === 'string' ? (rn as { class?: string }).class : undefined,
       classIndex: classIndexOf((rn as { class?: string }).class),
     });
+  }
+
+  const sphereFallback = new Float32Array(N * 3);
+  fillDeterministicSpherePositions(sphereFallback, nodeFlags, N, DEFAULT_SIM_SEED);
+  for (let i = 0; i < N; i++) {
+    if (hasExplicitPos[i] === 0) {
+      positions[i * 3] = sphereFallback[i * 3]!;
+      positions[i * 3 + 1] = sphereFallback[i * 3 + 1]!;
+      positions[i * 3 + 2] = sphereFallback[i * 3 + 2]!;
+    }
   }
 
   const edges: GraphEdge[] = [];
